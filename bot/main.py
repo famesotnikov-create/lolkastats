@@ -474,107 +474,144 @@ async def oauth_callback(request):
     raise web.HTTPFound('https://famesotnikov-create.github.io/lolkastats/?connect=success&guild_id=' + str(guild_id))
 
 
-# LOLKASTATS slash commands (registered globally by pylolka on startup).
+# Rich LOLKASTATS banners for slash-command responses.
+BRAND_COLOR = 0xD92332
+
+
+def banner(title, description=None, *, color=BRAND_COLOR):
+    card = discord.Embed(title=f"LOLKASTATS  /  {title}", description=description,
+                         color=color, timestamp=datetime.now(timezone.utc))
+    card.set_footer(text="LOLKASTATS Network  •  Live server analytics")
+    return card
+
+
+def metric(card, name, value, inline=True):
+    card.add_field(name=name, value=f"**{value}**", inline=inline)
+
+
+def progress_bar(value, maximum, width=12):
+    if maximum <= 0:
+        return "░" * width
+    filled = max(0, min(width, round((value / maximum) * width)))
+    return "█" * filled + "░" * (width - filled)
+
+
 @client.slash_command(name="stats", description="Общая статистика этого сервера")
 async def slash_stats(ctx):
     if not ctx.guild:
-        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+        return await ctx.respond(embed=banner("Статистика", "Команда работает внутри сервера."), ephemeral=True)
     data = guild_snapshot(ctx.guild)
-    await ctx.respond(
-        f"**LOLKASTATS · {data['name']}**\\n"
-        f"Участники: **{data['members']}**\\n"
-        f"Сейчас онлайн (примерно): **{data['online_approx']}**\\n"
-        f"Сообщения за 7 дней: **{data['messages_7d']}**\\n"
-        f"Новые участники: **{data['joins_7d']}** · Вышли: **{data['leaves_7d']}**\\n"
-        f"Входы в голосовые: **{data['voice_joins_7d']}**"
-    )
+    card = banner(f"Обзор сервера · {data['name']}", "Сводка активности за последние 7 дней.")
+    metric(card, "Участники", f"{data['members']:,}".replace(",", " "))
+    metric(card, "Онлайн сейчас*", f"{data['online_approx']:,}".replace(",", " "))
+    metric(card, "Сообщения · 7 дней", f"{data['messages_7d']:,}".replace(",", " "))
+    metric(card, "Новые участники", data["joins_7d"])
+    metric(card, "Покинули сервер", data["leaves_7d"])
+    metric(card, "Входы в голосовые", data["voice_joins_7d"])
+    card.add_field(name="Сбор данных", value="Общая активность считается без сохранения текста сообщений. Персональный рейтинг — только для участников, включивших /consent.", inline=False)
+    card.set_footer(text="*Онлайн — приблизительная оценка по доступным статусам · LOLKASTATS")
+    await ctx.respond(embed=card)
 
 
 @client.slash_command(name="activity", description="Активность сервера за последние 7 дней")
 async def slash_activity(ctx):
     if not ctx.guild:
-        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+        return await ctx.respond(embed=banner("Активность", "Команда работает внутри сервера."), ephemeral=True)
     data = guild_snapshot(ctx.guild)
-    days = data["daily_messages"]
-    summary = "\\n".join(f"• {item['day']}: {item['count']} сообщ." for item in days) or "Пока нет данных."
-    await ctx.respond(
-        f"**Активность · {data['name']}**\\n"
-        f"Сообщений за 7 дней: **{data['messages_7d']}**\\n{summary}"
-    )
+    counts = {item["day"]: item["count"] for item in data["daily_messages"]}
+    days = [(datetime.now(timezone.utc).date() - timedelta(days=i)).isoformat() for i in range(6, -1, -1)]
+    maximum = max([counts.get(day, 0) for day in days] or [0])
+    lines = [f"\`{day[5:]}\`  {progress_bar(counts.get(day, 0), maximum)}  **{counts.get(day, 0)}**" for day in days]
+    card = banner(f"Активность · {data['name']}", "Динамика сообщений за последние 7 дней.")
+    metric(card, "Всего сообщений", f"{data['messages_7d']:,}".replace(",", " "))
+    metric(card, "Среднее за день", f"{data['messages_7d'] / 7:.1f}")
+    card.add_field(name="По дням", value="\n".join(lines), inline=False)
+    card.add_field(name="Важно", value="Счётчик включает сообщения сервера, но не сохраняет их содержание.", inline=False)
+    await ctx.respond(embed=card)
 
 
 @client.slash_command(name="rank", description="Топ участников по сообщениям за 7 дней")
 async def slash_rank(ctx):
     if not ctx.guild:
-        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+        return await ctx.respond(embed=banner("Рейтинг", "Команда работает внутри сервера."), ephemeral=True)
     data = guild_snapshot(ctx.guild)
+    card = banner(f"Топ участников · {ctx.guild.name}", "Самые активные участники за 7 дней.")
     if not data["top_members"]:
-        return await ctx.respond("Пока нет рейтинга. Участники должны добровольно включить участие командой /consent.")
-    lines = [f"**{i}. {item['name']}** — {item['messages']} сообщ."
-             for i, item in enumerate(data["top_members"], 1)]
-    await ctx.respond(f"**LOLKASTATS · рейтинг за 7 дней**\\n" + "\\n".join(lines))
+        card.description = "Пока нет участников в рейтинге.\n\nЧтобы попасть в него, участнику нужно добровольно включить персональную статистику командой /consent."
+    else:
+        medals = ["🥇", "🥈", "🥉"]
+        lines = []
+        for i, item in enumerate(data["top_members"], 1):
+            medal = medals[i - 1] if i <= 3 else f"\`{i:02}\`"
+            lines.append(f"{medal} **{item['name']}**\n　\`{item['messages']:,}\` сообщений".replace(",", " "))
+        card.add_field(name="Лидерборд", value="\n".join(lines), inline=False)
+        card.add_field(name="Конфиденциальность", value="В рейтинге только участники, которые сами включили участие через /consent.", inline=False)
+    await ctx.respond(embed=card)
 
 
 @client.slash_command(name="profile", description="Статистика участника за 7 дней")
 async def slash_profile(ctx, member: discord.Member = None):
     if not ctx.guild:
-        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+        return await ctx.respond(embed=banner("Профиль", "Команда работает внутри сервера."), ephemeral=True)
     target = member or ctx.author
-    row = db.execute(
-        """SELECT username,COALESCE(SUM(count),0) AS messages
-           FROM guild_daily_messages WHERE guild_id=? AND user_id=? AND day>=?
-           GROUP BY username""",
-        (str(ctx.guild.id), str(target.id),
-         (datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat())
-    ).fetchone()
-    consent = db.execute(
-        "SELECT 1 FROM member_consents WHERE guild_id=? AND user_id=?",
-        (str(ctx.guild.id), str(target.id))
-    ).fetchone()
+    since = (datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat()
+    row = db.execute("""SELECT username,COALESCE(SUM(count),0) AS messages
+                        FROM guild_daily_messages WHERE guild_id=? AND user_id=? AND day>=?
+                        GROUP BY username""", (str(ctx.guild.id), str(target.id), since)).fetchone()
+    consent = db.execute("SELECT 1 FROM member_consents WHERE guild_id=? AND user_id=?",
+                         (str(ctx.guild.id), str(target.id))).fetchone()
     if not consent:
-        return await ctx.respond("Участник не включил добровольное участие в персональной статистике.", ephemeral=True)
-    await ctx.respond(f"**Профиль {getattr(target, 'display_name', target.name)}**\\nСообщений за 7 дней: **{int(row['messages']) if row else 0}**")
+        return await ctx.respond(embed=banner("Профиль закрыт", "Этот участник не включил персональную статистику. Данные не показываются."), ephemeral=True)
+    messages = int(row["messages"]) if row else 0
+    card = banner(f"Профиль · {getattr(target, 'display_name', target.name)}", "Персональная активность за последние 7 дней.")
+    card.set_thumbnail(url=target.display_avatar.url)
+    metric(card, "Сообщения", f"{messages:,}".replace(",", " "))
+    metric(card, "Среднее в день", f"{messages / 7:.1f}")
+    card.add_field(name="Статус участия", value="🟢 Добровольное участие включено", inline=False)
+    await ctx.respond(embed=card)
 
 
 @client.slash_command(name="consent", description="Добровольно включить персональную статистику")
 async def slash_consent(ctx):
     if not ctx.guild:
-        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
-    db.execute(
-        """INSERT INTO member_consents(guild_id,user_id,username,consented_at)
-           VALUES(?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET
-           username=excluded.username, consented_at=excluded.consented_at""",
-        (str(ctx.guild.id), str(ctx.author.id),
-         getattr(ctx.author, "display_name", ctx.author.name), now_iso())
-    )
+        return await ctx.respond(embed=banner("Участие", "Команда работает внутри сервера."), ephemeral=True)
+    db.execute("""INSERT INTO member_consents(guild_id,user_id,username,consented_at)
+                  VALUES(?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET
+                  username=excluded.username, consented_at=excluded.consented_at""",
+               (str(ctx.guild.id), str(ctx.author.id), getattr(ctx.author, "display_name", ctx.author.name), now_iso()))
     ensure_member(ctx.guild, ctx.author)
     db.commit()
-    await ctx.respond("Участие включено. Твой ник и число сообщений будут видны в рейтинге этого сервера. Отказаться и удалить данные можно командой /withdraw. Политика: https://famesotnikov-create.github.io/lolkastats/privacy.html", ephemeral=True)
+    card = banner("Участие включено", "🟢 Персональная статистика активирована.")
+    card.add_field(name="Что будет учитываться", value="Твой ник и количество сообщений — для персонального профиля и рейтинга этого сервера.", inline=False)
+    card.add_field(name="Контроль", value="В любой момент используй /withdraw, чтобы отключить участие и удалить свою персональную статистику.", inline=False)
+    card.add_field(name="Политика конфиденциальности", value="https://famesotnikov-create.github.io/lolkastats/privacy.html", inline=False)
+    await ctx.respond(embed=card, ephemeral=True)
 
 
 @client.slash_command(name="withdraw", description="Отключить участие и удалить личную статистику")
 async def slash_withdraw(ctx):
     if not ctx.guild:
-        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+        return await ctx.respond(embed=banner("Участие", "Команда работает внутри сервера."), ephemeral=True)
     db.execute("DELETE FROM member_consents WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
     db.execute("DELETE FROM guild_daily_messages WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
     db.execute("DELETE FROM guild_members WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
     db.commit()
-    await ctx.respond("Участие отключено, персональная статистика удалена.", ephemeral=True)
+    card = banner("Персональные данные удалены", "⚪ Участие отключено. Твои персональные записи и история сообщений в LOLKASTATS удалены.")
+    card.add_field(name="Что дальше", value="Общая статистика сервера продолжит учитывать только суммарное число сообщений без привязки к твоему аккаунту.", inline=False)
+    await ctx.respond(embed=card, ephemeral=True)
 
 
 @client.slash_command(name="help", description="Список команд LOLKASTATS")
 async def slash_help(ctx):
-    await ctx.respond(
-        "**LOLKASTATS — команды**\\n"
-        "/stats — общая статистика сервера\\n"
-        "/activity — активность за 7 дней\\n"
-        "/rank — рейтинг участников\\n"
-        "/profile — твоя статистика или статистика выбранного участника\\n"
-        "/consent — включить персональную статистику\\n"
-        "/withdraw — отключить участие и удалить личные данные\\n"
-        "/help — этот список"
-    , ephemeral=True)
+    card = banner("Команды", "Инструменты аналитики сообщества.")
+    card.add_field(name="/stats", value="Общая сводка: участники, онлайн, сообщения, входы и выходы.", inline=False)
+    card.add_field(name="/activity", value="График активности по дням за неделю.", inline=False)
+    card.add_field(name="/rank", value="Топ участников по сообщениям — только с добровольным согласием.", inline=False)
+    card.add_field(name="/profile", value="Твой профиль или профиль выбранного участника, если он дал согласие.", inline=False)
+    card.add_field(name="/consent", value="Включить персональную статистику.", inline=False)
+    card.add_field(name="/withdraw", value="Отключить участие и удалить персональную статистику.", inline=False)
+    card.add_field(name="LOLKASTATS Network", value="Политика и информация: https://famesotnikov-create.github.io/lolkastats/", inline=False)
+    await ctx.respond(embed=card, ephemeral=True)
 
 
 async def health(request):
