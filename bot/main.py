@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, expires_at TEXT
 CREATE TABLE IF NOT EXISTS guild_daily_totals (guild_id TEXT NOT NULL, day TEXT NOT NULL, messages INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild_id,day));
 CREATE TABLE IF NOT EXISTS member_consents (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, consented_at TEXT NOT NULL, PRIMARY KEY(guild_id,user_id));
 CREATE TABLE IF NOT EXISTS privacy_migrations (version INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS member_progress (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, xp INTEGER NOT NULL DEFAULT 0, last_xp_at TEXT, PRIMARY KEY(guild_id,user_id));
 """
 
 if DATABASE_URL:
@@ -151,6 +152,11 @@ COMMAND_DEFINITIONS = [
     {"name": "consent", "description": "Добровольно включить персональную статистику", "type": 1},
     {"name": "withdraw", "description": "Отключить участие и удалить личную статистику", "type": 1},
     {"name": "help", "description": "Список команд LOLKASTATS", "type": 1},
+    {"name": "level", "description": "Уровень и опыт участника", "type": 1},
+    {"name": "voice", "description": "Кто сейчас в голосовых каналах", "type": 1},
+    {"name": "online", "description": "Текущий онлайн сервера", "type": 1},
+    {"name": "networktop", "description": "Топ участников среди подключённых серверов", "type": 1},
+    {"name": "servertop", "description": "Топ серверов сети LOLKASTATS", "type": 1},
 ]
 
 
@@ -280,7 +286,7 @@ async def on_guild_join(guild):
 @client.event
 async def on_guild_remove(guild):
     gid = str(guild.id)
-    for table in ("tracked_guilds", "guild_daily_messages", "guild_members", "guild_daily_joins", "guild_daily_voice", "guild_daily_totals", "member_consents"):
+    for table in ("tracked_guilds", "guild_daily_messages", "guild_members", "guild_daily_joins", "guild_daily_voice", "guild_daily_totals", "member_consents", "member_progress"):
         db.execute(f"DELETE FROM {table} WHERE guild_id=?", (gid,))
     db.commit()
     print(f"Removed server data: {guild.id}")
@@ -330,6 +336,22 @@ async def on_message(message):
             (gid, today(), uid, getattr(message.author, 'display_name', message.author.name))
         )
         db.execute('UPDATE guild_members SET messages=messages+1 WHERE guild_id=? AND user_id=?', (gid, uid))
+        progress = db.execute('SELECT xp,last_xp_at FROM member_progress WHERE guild_id=? AND user_id=?',
+                              (gid, uid)).fetchone()
+        current_time = datetime.now(timezone.utc)
+        can_award = True
+        if progress and progress["last_xp_at"]:
+            try:
+                last_award = datetime.fromisoformat(progress["last_xp_at"])
+                can_award = (current_time - last_award).total_seconds() >= 60
+            except (TypeError, ValueError):
+                can_award = True
+        if not progress:
+            db.execute('INSERT INTO member_progress(guild_id,user_id,xp,last_xp_at) VALUES(?,?,0,NULL)',
+                       (gid, uid))
+        if can_award:
+            db.execute('UPDATE member_progress SET xp=xp+10,last_xp_at=? WHERE guild_id=? AND user_id=?',
+                       (current_time.isoformat(), gid, uid))
     db.commit()
 
 @client.event
@@ -355,6 +377,7 @@ async def on_member_remove(member):
     db.execute('DELETE FROM member_consents WHERE guild_id=? AND user_id=?', (gid, str(member.id)))
     db.execute('DELETE FROM guild_members WHERE guild_id=? AND user_id=?', (gid, str(member.id)))
     db.execute('DELETE FROM guild_daily_messages WHERE guild_id=? AND user_id=?', (gid, str(member.id)))
+    db.execute('DELETE FROM member_progress WHERE guild_id=? AND user_id=?', (gid, str(member.id)))
     db.commit()
 
 
@@ -712,10 +735,111 @@ async def slash_withdraw(ctx):
     db.execute("DELETE FROM member_consents WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
     db.execute("DELETE FROM guild_daily_messages WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
     db.execute("DELETE FROM guild_members WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
+    db.execute("DELETE FROM member_progress WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
     db.commit()
     card = banner("Персональные данные удалены", "⚪ Участие отключено. Твои персональные записи и история сообщений в LOLKASTATS удалены.")
     card.add_field(name="Что дальше", value="Общая статистика сервера продолжит учитывать только суммарное число сообщений без привязки к твоему аккаунту.", inline=False)
     await send_card(ctx, card, ephemeral=True)
+
+
+def level_values(xp):
+    level = int((max(0, xp) / 100) ** 0.5) + 1
+    current_floor = (level - 1) ** 2 * 100
+    next_floor = level ** 2 * 100
+    return level, max(0, xp - current_floor), max(1, next_floor - current_floor)
+
+
+@client.slash_command(name="level", description="Уровень и опыт участника")
+async def slash_level(ctx, member: discord.Member = None):
+    if not ctx.guild:
+        return await send_card(ctx, banner("Уровень", "Команда работает внутри сервера."), ephemeral=True)
+    target = member or ctx.author
+    consent = db.execute("SELECT 1 FROM member_consents WHERE guild_id=? AND user_id=?",
+                         (str(ctx.guild.id), str(target.id))).fetchone()
+    if not consent:
+        return await send_card(ctx, banner("Уровень закрыт", "Участник должен включить /consent, чтобы получать опыт и отображаться в персональной статистике."), ephemeral=True)
+    row = db.execute("SELECT xp FROM member_progress WHERE guild_id=? AND user_id=?",
+                     (str(ctx.guild.id), str(target.id))).fetchone()
+    xp = int(row["xp"]) if row else 0
+    level, into_level, needed = level_values(xp)
+    messages = db.execute("SELECT COALESCE(SUM(count),0) AS total FROM guild_daily_messages WHERE guild_id=? AND user_id=?",
+                          (str(ctx.guild.id), str(target.id))).fetchone()
+    card = banner(f"Уровень · {getattr(target, 'display_name', target.name)}", "Прогресс участника в LOLKASTATS.")
+    card.set_thumbnail(url=target.display_avatar.url)
+    metric(card, "Уровень", level)
+    metric(card, "Опыт всего", f"{xp:,}".replace(",", " "))
+    metric(card, "До следующего", f"{needed - into_level} XP")
+    metric(card, "Сообщения за период сбора", int(messages["total"]))
+    card.add_field(name="Прогресс уровня", value=f"{progress_bar(into_level, needed, 22)}  {into_level}/{needed} XP", inline=False)
+    card.add_field(name="Начисление опыта", value="10 XP за сообщение, не чаще одного раза в минуту. Только после /consent.", inline=False)
+    await send_card(ctx, card)
+
+
+@client.slash_command(name="voice", description="Кто сейчас в голосовых каналах")
+async def slash_voice(ctx):
+    if not ctx.guild:
+        return await send_card(ctx, banner("Голосовые каналы", "Команда работает внутри сервера."), ephemeral=True)
+    channels = list(ctx.guild.voice_channels)
+    total = sum(len(ch.members) for ch in channels)
+    data = guild_snapshot(ctx.guild)
+    card = banner(f"Голосовая активность · {ctx.guild.name}", "Состояние голосовых каналов прямо сейчас.")
+    metric(card, "Сейчас в войсе", total)
+    metric(card, "Голосовых каналов", len(channels))
+    metric(card, "Входы за 7 дней", data["voice_joins_7d"])
+    lines = []
+    for channel in channels:
+        names = [getattr(m, "display_name", m.name) for m in channel.members]
+        lines.append(f"{channel.name}: {', '.join(names[:8]) if names else 'пусто'}")
+    card.add_field(name="Каналы", value="\n".join(lines[:10]) or "Голосовых каналов нет.", inline=False)
+    await send_card(ctx, card)
+
+
+@client.slash_command(name="online", description="Текущий онлайн сервера")
+async def slash_online(ctx):
+    if not ctx.guild:
+        return await send_card(ctx, banner("Онлайн", "Команда работает внутри сервера."), ephemeral=True)
+    data = guild_snapshot(ctx.guild)
+    percent = (data["online_approx"] / data["members"] * 100) if data["members"] else 0
+    card = banner(f"Онлайн · {ctx.guild.name}", "Оценка присутствия участников на сервере.")
+    metric(card, "Сейчас онлайн*", f'{data["online_approx"]:,}'.replace(",", " "))
+    metric(card, "Всего участников", f'{data["members"]:,}'.replace(",", " "))
+    metric(card, "Доля онлайна", f"{percent:.1f}%")
+    card.add_field(name="Примечание", value="Онлайн приблизительный и зависит от доступности статусов LOLKA и включённых интентов.", inline=False)
+    await send_card(ctx, card)
+
+
+@client.slash_command(name="networktop", description="Топ участников среди подключённых серверов")
+async def slash_networktop(ctx):
+    since = (datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat()
+    rows = db.execute("""SELECT d.user_id,MAX(d.username) AS username,SUM(d.count) AS messages
+                         FROM guild_daily_messages d
+                         INNER JOIN member_consents c ON c.guild_id=d.guild_id AND c.user_id=d.user_id
+                         WHERE d.day>=? GROUP BY d.user_id ORDER BY messages DESC LIMIT 10""",
+                      (since,)).fetchall()
+    card = banner("LOLKASTATS Network · Топ участников", "Рейтинг за 7 дней по всем серверам, где установлен бот.")
+    if not rows:
+        card.add_field(name="Пока пусто", value="Нет участников с добровольным согласием на подключённых серверах.", inline=False)
+    else:
+        lines = [f"{i:02}. {row['username']} — {int(row['messages']):,} сообщений".replace(",", " ")
+                 for i, row in enumerate(rows, 1)]
+        card.add_field(name="Рейтинг сети", value="\n".join(lines), inline=False)
+    card.add_field(name="Охват", value=f"Сейчас бот видит только {len(client.guilds)} подключённых серверов, а не всю LOLKA.", inline=False)
+    await send_card(ctx, card)
+
+
+@client.slash_command(name="servertop", description="Топ серверов сети LOLKASTATS")
+async def slash_servertop(ctx):
+    snapshots = sorted([guild_snapshot(g) for g in client.guilds],
+                       key=lambda item: item["messages_7d"], reverse=True)
+    card = banner("LOLKASTATS Network · Топ серверов", "Сравнение подключённых серверов за последние 7 дней.")
+    if not snapshots:
+        card.add_field(name="Нет данных", value="Пока нет подключённых серверов.", inline=False)
+    else:
+        lines = [f"{i:02}. {item['name']} — {item['messages_7d']:,} сообщений · {item['members']:,} участников".replace(",", " ")
+                 for i, item in enumerate(snapshots[:10], 1)]
+        card.add_field(name="Рейтинг серверов", value="\n".join(lines), inline=False)
+    card.add_field(name="Охват", value=f"В рейтинге только {len(snapshots)} серверов, где установлен LOLKASTATS.", inline=False)
+    await send_card(ctx, card)
 
 
 @client.slash_command(name="help", description="Список команд LOLKASTATS")
