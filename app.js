@@ -1,12 +1,164 @@
-const API="https://lolkastats-bot.onrender.com";
-const $=s=>document.querySelector(s);
-let current="all", period=7;
-const metricEls=[...document.querySelectorAll(".metrics article strong")];
-function setMetric(i,v){metricEls[i].textContent=Number(v||0).toLocaleString("ru-RU")}
-function spark(el,values){const max=Math.max(...values,1),min=Math.min(...values,0);const pts=values.map((v,i)=>`${i/(Math.max(values.length-1,1))*100},${20-(v-min)/(max-min||1)*17}`).join(" ");el.innerHTML='<svg viewBox="0 0 100 22" preserveAspectRatio="none"><polyline points="'+pts+'" fill="none" stroke="#e34a58" stroke-width="1.7" vector-effect="non-scaling-stroke" stroke-linecap="round"/></svg>'}
-function drawChart(rows){const el=$("#chart"),r=el.getBoundingClientRect(),d=window.devicePixelRatio||1;el.width=r.width*d;el.height=r.height*d;const c=el.getContext("2d");c.scale(d,d);const w=r.width,h=r.height;const vals=rows.map(x=>x.count);const max=Math.max(...vals,1);c.strokeStyle="#292930";for(let j=0;j<4;j++){const y=10+(h-20)*j/3;c.beginPath();c.moveTo(4,y);c.lineTo(w-4,y);c.stroke()}c.beginPath();vals.forEach((v,i)=>{const x=4+(w-8)*i/Math.max(vals.length-1,1),y=h-10-(h-20)*v/max;i?c.lineTo(x,y):c.moveTo(x,y)});c.strokeStyle="#ef4655";c.lineWidth=2.5;c.stroke()}
-function renderTop(rows){$("#members").innerHTML=rows.length?rows.map((x,i)=>'<tr><td><div class="person"><i>'+(i+1)+'</i><b>'+escapeHtml(x.name)+'</b></div></td><td>'+Number(x.messages).toLocaleString("ru-RU")+'</td><td><div class="bar"><i style="width:'+Math.max(4,Math.min(100,x.messages/(rows[0].messages||1)*100))+'%"></i></div></td><td class="online">● TRACKED</td></tr>').join(""):'<tr><td colspan="4">Пока нет собранной статистики. Она начнёт накапливаться после подключения.</td></tr>'}
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-async function loadServers(){const r=await fetch(API+"/api/servers");if(!r.ok)throw Error("API servers "+r.status);const data=await r.json();const sel=$("#serverSelect");sel.innerHTML='<option value="all">Вся сеть ('+data.servers.length+')</option>'+data.servers.map(g=>'<option value="'+g.id+'">'+escapeHtml(g.name)+'</option>').join("")}
-async function load(){try{const [ovRes]=await Promise.all([fetch(API+"/api/overview")]);if(!ovRes.ok)throw Error("API "+ovRes.status);const ov=await ovRes.json();$("#liveStatus").textContent="● LIVE · "+ov.tracked_servers+" SERVERS";$("#liveStatus").style.color="#67d69b";const servers=ov.servers||[];setMetric(0,ov.tracked_servers);setMetric(1,ov.known_members_total);setMetric(2,ov.messages_7d);setMetric(3,servers.reduce((n,s)=>n+(s.online_approx||0),0));$("#networkServers").textContent=Number(ov.tracked_servers||0).toLocaleString("ru-RU");$("#networkMembers").textContent=Number(ov.known_members_total||0).toLocaleString("ru-RU");$("#networkMessages").textContent=Number(ov.messages_7d||0).toLocaleString("ru-RU");$("#networkCoverage").textContent="частичное";$(".notice span").innerHTML="<strong>Живые данные.</strong> Сбор идёт со всех серверов, где установлен бот. Сейчас подключено: "+ov.tracked_servers+". История накапливается с момента установки.";let rows=[];if(current==="all"){const top=[],daily={};for(const s of servers.slice(0,10)){try{const q=await fetch(API+"/api/stats?guild_id="+s.id);if(q.ok){const d=await q.json();(d.top_members||[]).forEach(m=>top.push({...m,server:s.name}));(d.daily_messages||[]).forEach(x=>daily[x.day]=(daily[x.day]||0)+x.count)}}catch(e){}}rows=top.sort((a,b)=>b.messages-a.messages).slice(0,10);drawChart(Object.keys(daily).sort().map(day=>({day,count:daily[day]})))}else{const q=await fetch(API+"/api/stats?guild_id="+current);if(!q.ok)throw Error("Не удалось загрузить сервер");const d=await q.json();setMetric(0,1);setMetric(1,d.members);setMetric(2,d.messages_7d);setMetric(3,d.online_approx);rows=d.top_members||[];drawChart(d.daily_messages||[])}renderTop(rows);if(current==="all"){$(".panel-head h2").textContent="Серверы сети";}else{$(".panel-head h2").textContent="Самые активные участники";}}catch(e){$("#liveStatus").textContent="● API ERROR";$("#liveStatus").style.color="#ef4655";$(".notice span").innerHTML="<strong>Нет соединения с API.</strong> "+escapeHtml(e.message)+" — проверь, что Render работает."}}
-$("#serverSelect").addEventListener("change",e=>{current=e.target.value;load()});document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>{const p=b.dataset.page;$("#title").innerHTML=({overview:"Обзор LOLKA",members:"Участники",activity:"Активность",insights:"Аналитика"})[p]+'<span class="red">.</span>';$("#crumb").textContent=({overview:"Обзор",members:"Участники",activity:"Активность",insights:"Аналитика"})[p];document.querySelectorAll("[data-page]").forEach(x=>x.classList.toggle("active",x.dataset.page===p));$("#sidebar").classList.remove("open")}));$("#menu").addEventListener("click",()=>$("#sidebar").classList.toggle("open"));window.addEventListener("resize",()=>{if(current!=="all")load()});loadServers().then(load).catch(load);setInterval(load,60000);
+const API = "https://lolkastats-bot.onrender.com";
+const $ = (s) => document.querySelector(s);
+const metricEls = [...document.querySelectorAll(".metrics article strong")];
+let current = "all";
+let loading = false;
+
+const number = (v) => Number(v || 0).toLocaleString("ru-RU");
+const escapeHtml = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({
+  "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+}[c]));
+
+async function api(path) {
+  const response = await fetch(API + path, { cache: "no-store" });
+  if (!response.ok) throw new Error(path + " — HTTP " + response.status);
+  return response.json();
+}
+
+function setMetrics(values) {
+  values.forEach((value, i) => {
+    if (metricEls[i]) metricEls[i].textContent = number(value);
+  });
+}
+
+function drawChart(rows) {
+  const canvas = $("#chart");
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * ratio);
+  canvas.height = Math.round(rect.height * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const w = rect.width, h = rect.height;
+  const values = rows.map(x => Number(x.count || 0));
+  const max = Math.max(...values, 1);
+  ctx.strokeStyle = "#292930";
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 4; i++) {
+    const y = 10 + (h - 20) * i / 3;
+    ctx.beginPath(); ctx.moveTo(4, y); ctx.lineTo(w - 4, y); ctx.stroke();
+  }
+  if (!values.length) return;
+  ctx.beginPath();
+  values.forEach((v, i) => {
+    const x = 4 + (w - 8) * i / Math.max(values.length - 1, 1);
+    const y = h - 10 - (h - 20) * v / max;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = "#ef4655"; ctx.lineWidth = 2.5; ctx.stroke();
+}
+
+function renderTop(rows) {
+  const body = $("#members");
+  if (!body) return;
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="4">Пока недостаточно данных для рейтинга. Статистика будет накапливаться по мере активности.</td></tr>';
+    return;
+  }
+  rows.sort((a, b) => Number(b.messages || 0) - Number(a.messages || 0));
+  const max = Math.max(Number(rows[0].messages || 0), 1);
+  body.innerHTML = rows.slice(0, 10).map((x, i) =>
+    '<tr><td><div class="person"><i>' + (i + 1) + '</i><b>' + escapeHtml(x.name || "Участник") +
+    '</b></div></td><td>' + number(x.messages) +
+    '</td><td><div class="bar"><i style="width:' + Math.max(4, Math.min(100, Number(x.messages || 0) / max * 100)) +
+    '%"></i></div></td><td class="online">● TRACKED</td></tr>'
+  ).join("");
+}
+
+function setNotice(message, error = false) {
+  const notice = $(".notice span");
+  if (notice) notice.innerHTML = message;
+  $("#liveStatus").textContent = error ? "● API ERROR" : "● LIVE";
+  $("#liveStatus").style.color = error ? "#ef4655" : "#67d69b";
+}
+
+async function loadServers() {
+  const data = await api("/api/servers");
+  const select = $("#serverSelect");
+  const servers = data.servers || [];
+  select.innerHTML = '<option value="all">Вся сеть (' + servers.length + ')</option>' +
+    servers.map(s => '<option value="' + encodeURIComponent(s.id) + '">' + escapeHtml(s.name) + '</option>').join("");
+  select.value = current;
+  return servers;
+}
+
+async function load() {
+  if (loading) return;
+  loading = true;
+  try {
+    const [overview, servers] = await Promise.all([api("/api/overview"), loadServers()]);
+    const tracked = Number(overview.tracked_servers || 0);
+    const members = Number(overview.known_members_total || 0);
+    const messages = Number(overview.messages_7d || 0);
+    const online = (overview.servers || []).reduce((sum, s) => sum + Number(s.online_approx || 0), 0);
+    setMetrics([tracked, members, messages, online]);
+    $("#networkServers").textContent = number(tracked);
+    $("#networkMembers").textContent = number(members);
+    $("#networkMessages").textContent = number(messages);
+    $("#networkCoverage").textContent = "частичное";
+    $("#liveStatus").textContent = "● LIVE · " + tracked + " SERVER" + (tracked === 1 ? "" : "S");
+    $("#liveStatus").style.color = "#67d69b";
+    setNotice("<strong>Живые данные.</strong> Показаны только серверы, где установлен LOLKASTATS. Сейчас подключено: " + tracked + ".");
+
+    let selectedServers = current === "all" ? servers : servers.filter(s => String(s.id) === decodeURIComponent(current));
+    if (current !== "all" && !selectedServers.length) throw new Error("Выбранный сервер не найден в API");
+
+    const stats = await Promise.all(selectedServers.map(async s => {
+      try { return { server: s, data: await api("/api/stats?guild_id=" + encodeURIComponent(s.id)) }; }
+      catch (e) { return { server: s, data: null }; }
+    }));
+
+    const leaderboard = [];
+    const daily = {};
+    for (const item of stats) {
+      if (!item.data) continue;
+      (item.data.top_members || []).forEach(m => leaderboard.push({
+        ...m, name: m.name, messages: Number(m.messages || 0), server: item.server.name
+      }));
+      (item.data.daily_messages || []).forEach(d => {
+        daily[d.day] = (daily[d.day] || 0) + Number(d.count || 0);
+      });
+    }
+    const combined = Object.values(leaderboard.reduce((acc, m) => {
+      const key = String(m.id || m.name);
+      if (!acc[key]) acc[key] = { ...m };
+      else acc[key].messages += m.messages;
+      return acc;
+    }, {}));
+    renderTop(combined);
+    drawChart(Object.keys(daily).sort().map(day => ({ day, count: daily[day] })));
+
+    const activityTitle = $(".charts .panel:first-child .panel-head h2");
+    const communityTitle = $(".charts .panel:nth-child(2) .panel-head h2");
+    const leaderboardTitle = $(".leaderboard .panel-head h2");
+    if (activityTitle) activityTitle.textContent = current === "all" ? "Активность сети" : "Активность сервера";
+    if (communityTitle) communityTitle.textContent = current === "all" ? "Охват сети" : "Сервер";
+    if (leaderboardTitle) leaderboardTitle.textContent = "Самые активные участники";
+  } catch (error) {
+    setNotice("<strong>Не удалось загрузить статистику.</strong> " + escapeHtml(error.message) + ". Проверьте доступность Render API.", true);
+  } finally {
+    loading = false;
+  }
+}
+
+$("#serverSelect").addEventListener("change", e => {
+  current = e.target.value;
+  load();
+});
+
+document.querySelectorAll("[data-page]").forEach(button => button.addEventListener("click", () => {
+  const page = button.dataset.page;
+  const titles = { overview: "Обзор LOLKA", members: "Участники", activity: "Активность", insights: "Аналитика" };
+  const crumbs = { overview: "Обзор", members: "Участники", activity: "Активность", insights: "Аналитика" };
+  $("#title").innerHTML = (titles[page] || titles.overview) + '<span class="red">.</span>';
+  $("#crumb").textContent = crumbs[page] || crumbs.overview;
+  document.querySelectorAll("[data-page]").forEach(x => x.classList.toggle("active", x === button));
+  $("#sidebar").classList.remove("open");
+}));
+
+$("#menu").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
+window.addEventListener("resize", drawChart);
+load();
+setInterval(load, 60000);
