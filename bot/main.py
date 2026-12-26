@@ -135,11 +135,34 @@ client = StatsClient(intents=intents)
 
 
 @client.event
+async def on_connect():
+    print(f"[GATEWAY] Connected to LOLKA Gateway at {now_iso()}", flush=True)
+
+
+@client.event
 async def on_ready():
-    print(f"LOLKASTATS connected as {client.user}; tracking {len(client.guilds)} servers")
+    print(f"[READY] Logged in as {client.user} (id={getattr(client.user, 'id', 'unknown')}); "
+          f"guilds={len(client.guilds)}; latency={getattr(client, 'latency', 'n/a')}", flush=True)
     for guild in client.guilds:
         track_guild(guild)
     db.commit()
+
+
+@client.event
+async def on_disconnect():
+    print(f"[GATEWAY] Disconnected from LOLKA Gateway at {now_iso()}; ready={client.is_ready()}", flush=True)
+
+
+@client.event
+async def on_resumed():
+    print(f"[GATEWAY] Session resumed at {now_iso()}; guilds={len(client.guilds)}", flush=True)
+
+
+@client.event
+async def on_error(event, *args, **kwargs):
+    import traceback
+    print(f"[EVENT ERROR] event={event} at {now_iso()}", flush=True)
+    traceback.print_exc()
 
 
 @client.event
@@ -369,10 +392,19 @@ async def oauth_callback(request):
 
 
 async def health(request):
+    user = getattr(client, "user", None)
+    ready = client.is_ready()
+    latency = getattr(client, "latency", None)
     return web.json_response({
-        "ok": True, "bot_connected": client.is_ready(),
+        "ok": True,
+        "status": "online" if ready else "disconnected",
+        "bot_connected": ready,
+        "bot_user": str(user) if user else None,
+        "bot_user_id": str(user.id) if user and getattr(user, "id", None) else None,
+        "gateway_latency_ms": round(latency * 1000, 1) if isinstance(latency, (int, float)) else None,
         "storage_backend": STORAGE_BACKEND,
-        "tracked_servers": len(client.guilds)
+        "tracked_servers": len(client.guilds),
+        "checked_at": now_iso()
     })
 
 
