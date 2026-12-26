@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS tracked_guilds (
   first_seen TEXT NOT NULL, last_seen TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS guild_daily_totals (guild_id TEXT NOT NULL, day TEXT NOT NULL, messages INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild_id,day));
+CREATE TABLE IF NOT EXISTS member_consents (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, consented_at TEXT NOT NULL, PRIMARY KEY(guild_id,user_id));
 """
 
 if DATABASE_URL:
@@ -129,16 +131,12 @@ async def on_ready():
     print(f"LOLKASTATS connected as {client.user}; tracking {len(client.guilds)} servers")
     for guild in client.guilds:
         track_guild(guild)
-        for member in guild.members:
-            ensure_member(guild, member, getattr(member, "joined_at", None))
     db.commit()
 
 
 @client.event
 async def on_guild_join(guild):
     track_guild(guild)
-    for member in guild.members:
-        ensure_member(guild, member, getattr(member, "joined_at", None))
     db.commit()
     print(f"Added to server: {guild.name} ({guild.id})")
 
@@ -155,27 +153,51 @@ async def on_message(message):
     if not message.guild or message.author.bot:
         return
     gid = str(message.guild.id)
-    track_guild(message.guild)
-    ensure_member(message.guild, message.author)
-    db.execute(
-        """INSERT INTO guild_daily_messages(guild_id,day,user_id,username,count)
-           VALUES(?,?,?,?,1) ON CONFLICT(guild_id,day,user_id) DO UPDATE SET
-           count=count+1, username=excluded.username""",
-        (gid, today(), str(message.author.id),
-         getattr(message.author, "display_name", message.author.name))
-    )
-    db.execute(
-        "UPDATE guild_members SET messages=messages+1 WHERE guild_id=? AND user_id=?",
-        (gid, str(message.author.id))
-    )
-    db.commit()
+    uid = str(message.author.id)
+    command = (message.content or '').strip().lower()
 
+    if command == '!lolkastats consent':
+        db.execute(
+            '''INSERT INTO member_consents(guild_id,user_id,username,consented_at)
+               VALUES(?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET
+               username=excluded.username, consented_at=excluded.consented_at''',
+            (gid, uid, getattr(message.author, 'display_name', message.author.name), now_iso())
+        )
+        ensure_member(message.guild, message.author)
+        db.commit()
+        await message.channel.send('LOLKASTATS: участие включено. Твой ник и число сообщений будут видны в рейтинге этого сервера. Для отказа и удаления персональной статистики напиши !lolkastats withdraw. Политика: https://famesotnikov-create.github.io/lolkastats/privacy.html')
+        return
+
+    if command == '!lolkastats withdraw':
+        db.execute('DELETE FROM member_consents WHERE guild_id=? AND user_id=?', (gid, uid))
+        db.execute('DELETE FROM guild_daily_messages WHERE guild_id=? AND user_id=?', (gid, uid))
+        db.execute('DELETE FROM guild_members WHERE guild_id=? AND user_id=?', (gid, uid))
+        db.commit()
+        await message.channel.send('LOLKASTATS: участие отключено, персональная статистика удалена.')
+        return
+
+    track_guild(message.guild)
+    db.execute(
+        '''INSERT INTO guild_daily_totals(guild_id,day,messages) VALUES(?,?,1)
+           ON CONFLICT(guild_id,day) DO UPDATE SET messages=messages+1''',
+        (gid, today())
+    )
+    opted_in = db.execute('SELECT 1 FROM member_consents WHERE guild_id=? AND user_id=?', (gid, uid)).fetchone()
+    if opted_in:
+        ensure_member(message.guild, message.author)
+        db.execute(
+            '''INSERT INTO guild_daily_messages(guild_id,day,user_id,username,count)
+               VALUES(?,?,?,?,1) ON CONFLICT(guild_id,day,user_id) DO UPDATE SET
+               count=count+1, username=excluded.username''',
+            (gid, today(), uid, getattr(message.author, 'display_name', message.author.name))
+        )
+        db.execute('UPDATE guild_members SET messages=messages+1 WHERE guild_id=? AND user_id=?', (gid, uid))
+    db.commit()
 
 @client.event
 async def on_member_join(member):
     gid = str(member.guild.id)
     track_guild(member.guild)
-    ensure_member(member.guild, member, getattr(member, "joined_at", None))
     db.execute(
         """INSERT INTO guild_daily_joins(guild_id,day,joins,leaves) VALUES(?,?,1,0)
            ON CONFLICT(guild_id,day) DO UPDATE SET joins=joins+1""",
@@ -192,6 +214,9 @@ async def on_member_remove(member):
            ON CONFLICT(guild_id,day) DO UPDATE SET leaves=leaves+1""",
         (gid, today())
     )
+    db.execute('DELETE FROM member_consents WHERE guild_id=? AND user_id=?', (gid, str(member.id)))
+    db.execute('DELETE FROM guild_members WHERE guild_id=? AND user_id=?', (gid, str(member.id)))
+    db.execute('DELETE FROM guild_daily_messages WHERE guild_id=? AND user_id=?', (gid, str(member.id)))
     db.commit()
 
 
@@ -210,8 +235,8 @@ def guild_snapshot(guild):
     gid = str(guild.id)
     since = (datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat()
     messages = db.execute(
-        """SELECT day,SUM(count) AS total FROM guild_daily_messages
-           WHERE guild_id=? AND day>=? GROUP BY day ORDER BY day""", (gid, since)
+        """SELECT day,messages AS total FROM guild_daily_totals
+           WHERE guild_id=? AND day>=? ORDER BY day""", (gid, since)
     ).fetchall()
     top = db.execute(
         """SELECT user_id,username,SUM(count) AS messages
