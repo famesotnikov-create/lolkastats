@@ -139,6 +139,58 @@ async def on_connect():
     print(f"[GATEWAY] Connected to LOLKA Gateway at {now_iso()}", flush=True)
 
 
+COMMAND_DEFINITIONS = [
+    {"name": "stats", "description": "Общая статистика этого сервера", "type": 1},
+    {"name": "activity", "description": "Активность сервера за последние 7 дней", "type": 1},
+    {"name": "rank", "description": "Топ участников по сообщениям за 7 дней", "type": 1},
+    {"name": "profile", "description": "Статистика участника за 7 дней", "type": 1},
+    {"name": "consent", "description": "Добровольно включить персональную статистику", "type": 1},
+    {"name": "withdraw", "description": "Отключить участие и удалить личную статистику", "type": 1},
+    {"name": "help", "description": "Список команд LOLKASTATS", "type": 1},
+]
+
+
+async def register_commands():
+    token = os.getenv("LOLKA_BOT_TOKEN")
+    app_id = os.getenv("LOLKA_CLIENT_ID", "1025073102816256")
+    if not token:
+        print("[COMMANDS] Missing bot token; cannot register commands", flush=True)
+        return
+    headers = {"Authorization": f"Bot {token}", "Content-Type": "application/json"}
+    base = "https://lolka.app/api/bot/v10"
+    async with aiohttp.ClientSession(headers=headers) as session:
+        # Guild commands are immediate, so the owner can test without waiting
+        # for the global command cache to refresh.
+        for guild in client.guilds:
+            url = f"{base}/applications/{app_id}/guilds/{guild.id}/commands"
+            async with session.put(url, json=COMMAND_DEFINITIONS,
+                                   timeout=aiohttp.ClientTimeout(total=20)) as response:
+                body = await response.text()
+                if response.status >= 300:
+                    print(f"[COMMANDS] Guild registration failed: HTTP {response.status}: {body[:500]}", flush=True)
+                else:
+                    try:
+                        registered = await response.json()
+                        names = [item.get("name") for item in registered]
+                    except Exception:
+                        names = []
+                    print(f"[COMMANDS] Guild commands registered for {guild.name}: {names}", flush=True)
+        # Also publish globally for every server where LOLKASTATS is installed.
+        url = f"{base}/applications/{app_id}/commands"
+        async with session.put(url, json=COMMAND_DEFINITIONS,
+                               timeout=aiohttp.ClientTimeout(total=20)) as response:
+            body = await response.text()
+            if response.status >= 300:
+                print(f"[COMMANDS] Global registration failed: HTTP {response.status}: {body[:500]}", flush=True)
+            else:
+                try:
+                    registered = await response.json()
+                    names = [item.get("name") for item in registered]
+                except Exception:
+                    names = []
+                print(f"[COMMANDS] Global commands registered: {names}", flush=True)
+
+
 @client.event
 async def on_ready():
     print(f"[READY] Logged in as {client.user} (id={getattr(client.user, 'id', 'unknown')}); "
@@ -146,6 +198,7 @@ async def on_ready():
     # Start the HTTP API from on_ready as well: some LOLKA client builds do not
     # invoke discord.py's setup_hook override consistently.
     await start_api()
+    await register_commands()
     for guild in client.guilds:
         track_guild(guild)
     db.commit()
