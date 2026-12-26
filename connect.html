@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#09090c">
+  <title>Подключение сообщества — LOLKASTATS</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    body{background:#09090c;color:#f4f4f6;font-family:Inter,Arial,sans-serif}
+    .guide{max-width:860px;margin:36px auto;padding:24px}
+    .guide-card{background:#111116;border:1px solid #282832;border-radius:16px;padding:22px;margin:16px 0;line-height:1.65}
+    .guide h1{font-size:clamp(28px,6vw,42px)}.guide h2{font-size:20px}
+    .guide p,.guide li{color:#c6c6ce}.guide a{color:#ff5968}
+    .step{display:flex;gap:14px;align-items:flex-start}.num{flex:0 0 30px;height:30px;border-radius:9px;background:#35151b;color:#ff6472;display:grid;place-items:center;font-weight:800}
+    .cta{display:inline-block;background:#ed4051;color:white!important;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:700}
+    .muted{color:#92929d;font-size:13px}
+  </style>
+</head>
+<body>
+<main class="guide">
+  <a href="./">← На главную LOLKASTATS</a>
+  <p class="muted">LOLKASTATS NETWORK / COMMUNITY ONBOARDING</p>
+  <h1>Подключение сервера</h1>
+  <p>LOLKASTATS строит общую статистику из сообществ, которые добровольно подключили бота. Сейчас это не автоматический охват всей LOLKA: каждый сервер подключается отдельно.</p>
+  <div class="guide-card">
+    <h2>Как добавить сервер</h2>
+    <div class="step"><span class="num">1</span><div><b>Нужны права администратора</b><p>Подключение должен подтвердить владелец или администратор, которому разрешено добавлять ботов на сервер.</p></div></div>
+    <div class="step"><span class="num">2</span><div><b>Нажми «Подключить сервер»</b><p>Откроется страница авторизации LOLKA. Выбери нужный сервер и подтверди установку бота, если LOLKA покажет такой выбор.</p></div></div>
+    <div class="step"><span class="num">3</span><div><b>Проверь, что бот появился на сервере</b><p>После успешной установки бот должен появиться в участниках сервера. Само OAuth-подтверждение без фактической установки бота ещё не означает, что статистика собирается.</p></div></div>
+    <div class="step"><span class="num">4</span><div><b>Данные появятся на панели</b><p>Сервер будет учтён после того, как бот подключится к нему. Новая статистика начинает накапливаться с момента подключения; прошлую активность мы задним числом не восстановим.</p></div></div>
+    <p><a class="cta" href="https://lolkastats-bot.onrender.com/connect">Подключить сервер ↗</a></p>
+  </div>
+  <div class="guide-card">
+    <h2>Что именно собирается</h2>
+    <ul>
+      <li>Сводные счётчики сообщений по дням — без хранения текста сообщений.</li>
+      <li>Количество вступлений, выходов и входов в голосовые каналы.</li>
+      <li>Персональная статистика для рейтинга — только после добровольного согласия участника командой <code>!lolkastats consent</code>.</li>
+    </ul>
+    <p>Участник может отозвать согласие командой <code>!lolkastats withdraw</code>. Подробности — в <a href="./privacy.html">политике конфиденциальности</a>.</p>
+  </div>
+  <div class="guide-card">
+    <h2>Почему написано «частичное покрытие»?</h2>
+    <p>Потому что бот видит только те серверы, куда его установили. Он не может сам получить доступ ко всем серверам LOLKA. Общая панель будет расширяться по мере добровольного подключения новых сообществ.</p>
+    <p class="muted">Не добавляй бота на сервер без разрешения его владельца или администрации.</p>
+  </div>
+</main>
+</body>
+</html>
