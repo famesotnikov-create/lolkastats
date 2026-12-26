@@ -702,7 +702,7 @@ async def slash_consent(ctx):
     card.add_field(name="Что будет учитываться", value="Твой ник и количество сообщений — для персонального профиля и рейтинга этого сервера.", inline=False)
     card.add_field(name="Контроль", value="В любой момент используй /withdraw, чтобы отключить участие и удалить свою персональную статистику.", inline=False)
     card.add_field(name="Политика конфиденциальности", value="https://famesotnikov-create.github.io/lolkastats/privacy.html", inline=False)
-    await ctx.respond(embed=card, ephemeral=True)
+    await send_card(ctx, card, ephemeral=True)
 
 
 @client.slash_command(name="withdraw", description="Отключить участие и удалить личную статистику")
@@ -715,7 +715,7 @@ async def slash_withdraw(ctx):
     db.commit()
     card = banner("Персональные данные удалены", "⚪ Участие отключено. Твои персональные записи и история сообщений в LOLKASTATS удалены.")
     card.add_field(name="Что дальше", value="Общая статистика сервера продолжит учитывать только суммарное число сообщений без привязки к твоему аккаунту.", inline=False)
-    await ctx.respond(embed=card, ephemeral=True)
+    await send_card(ctx, card, ephemeral=True)
 
 
 @client.slash_command(name="help", description="Список команд LOLKASTATS")
@@ -728,7 +728,7 @@ async def slash_help(ctx):
     card.add_field(name="/consent", value="Включить персональную статистику.", inline=False)
     card.add_field(name="/withdraw", value="Отключить участие и удалить персональную статистику.", inline=False)
     card.add_field(name="LOLKASTATS Network", value="Политика и информация: https://famesotnikov-create.github.io/lolkastats/", inline=False)
-    await ctx.respond(embed=card, ephemeral=True)
+    await send_card(ctx, card, ephemeral=True)
 
 
 async def health(request):
