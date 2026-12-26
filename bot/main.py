@@ -143,6 +143,9 @@ async def on_connect():
 async def on_ready():
     print(f"[READY] Logged in as {client.user} (id={getattr(client.user, 'id', 'unknown')}); "
           f"guilds={len(client.guilds)}; latency={getattr(client, 'latency', 'n/a')}", flush=True)
+    # Start the HTTP API from on_ready as well: some LOLKA client builds do not
+    # invoke discord.py's setup_hook override consistently.
+    await start_api()
     for guild in client.guilds:
         track_guild(guild)
     db.commit()
@@ -523,7 +526,12 @@ async def cors_middleware(request, handler):
     return response
 
 
+_api_runner = None
+
 async def start_api():
+    global _api_runner
+    if _api_runner is not None:
+        return
     app = web.Application(middlewares=[cors_middleware])
     app.router.add_get("/health", health)
     app.router.add_get("/connect", connect_start)
@@ -535,7 +543,8 @@ async def start_api():
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", PORT)
     await site.start()
-    print(f"LOLKASTATS API listening on port {PORT}")
+    _api_runner = runner
+    print(f"LOLKASTATS API listening on port {PORT}", flush=True)
 
 
 if __name__ == "__main__":
