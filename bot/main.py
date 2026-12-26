@@ -586,83 +586,141 @@ def _card_font(size, bold=False):
 
 
 def render_card_image(card):
+    width = 1200
+    margin = 70
+    gap_x = 28
+    tile_w = 516
+    inner_w = tile_w - 50
+    title_font = _card_font(43, True)
+    desc_font = _card_font(23)
+    label_font = _card_font(21, True)
+    value_font = _card_font(23)
+    small_font = _card_font(17)
+
+    def pixel_width(text, font):
+        box = font.getbbox(text or " ")
+        return box[2] - box[0]
+
+    def wrap_pixels(text, font, max_width):
+        # Wrap by actual rendered glyph width, not character count.
+        result = []
+        for paragraph in str(text).splitlines() or [""]:
+            words = paragraph.split()
+            if not words:
+                result.append("")
+                continue
+            line = ""
+            for word in words:
+                # Break unusually long tokens (IDs, URLs, unbroken strings).
+                chunks = []
+                chunk = ""
+                for char in word:
+                    candidate = chunk + char
+                    if chunk and pixel_width(candidate, font) > max_width:
+                        chunks.append(chunk)
+                        chunk = char
+                    else:
+                        chunk = candidate
+                if chunk:
+                    chunks.append(chunk)
+                for part in chunks:
+                    candidate = part if not line else line + " " + part
+                    if line and pixel_width(candidate, font) > max_width:
+                        result.append(line)
+                        line = part
+                    else:
+                        line = candidate
+            if line:
+                result.append(line)
+        return result or [""]
+
     fields = list(getattr(card, "fields", []) or [])
     prepared = []
     for field in fields:
+        label = str(field.name or "СТАТИСТИКА")
+        label_lines = wrap_pixels(label, label_font, inner_w)
         raw = str(field.value or "—")
         raw = re.sub(r"\*\*|__|`", "", raw)
         raw = re.sub(r"🥇|🥈|🥉", "", raw)
-        lines = []
-        for paragraph in raw.splitlines() or [""]:
-            lines.extend(textwrap.wrap(paragraph, width=43, break_long_words=True) or [""])
-        prepared.append((str(field.name), lines[:9]))
+        value_lines = wrap_pixels(raw, value_font, inner_w)
+        prepared.append((label_lines, value_lines))
 
     rows = []
     for i in range(0, len(prepared), 2):
         pair = prepared[i:i + 2]
-        row_height = max([112 + 31 * len(item[1]) for item in pair] or [150])
-        rows.append((pair, row_height))
+        heights = []
+        for label_lines, value_lines in pair:
+            label_h = max(1, len(label_lines)) * 27
+            value_h = max(1, len(value_lines)) * 33
+            heights.append(24 + label_h + 14 + value_h + 22)
+        rows.append((pair, max(heights or [120])))
 
-    height = 190 + sum(h + 18 for _, h in rows) + 70
-    height = max(520, min(height, 1800))
-    width = 1200
+    title = str(getattr(card, "title", None) or "LOLKASTATS")
+    title_lines = wrap_pixels(title, title_font, width - 2 * margin)
+    description = str(getattr(card, "description", None) or "")
+    desc_lines = wrap_pixels(description, desc_font, width - 2 * margin) if description else []
+    header_h = 36 + len(title_lines) * 54 + (len(desc_lines) * 31 + 18 if desc_lines else 18)
+    content_top = max(170, header_h + 28)
+    footer_h = 78
+    content_h = sum(row_h + 18 for _, row_h in rows)
+    height = content_top + content_h + footer_h
+    height = max(430, height)
+
     img = Image.new("RGB", (width, height), (8, 8, 12))
     draw = ImageDraw.Draw(img)
 
-    # Dark graphite background with a restrained red glow and diagonal accents.
+    # Black / graphite background with a restrained red accent.
     for y in range(height):
         t = y / max(1, height)
         red = int(22 - 13 * t)
         draw.line((0, y, width, y), fill=(red, 8, 14))
     draw.rectangle((0, 0, width, 13), fill=(224, 28, 48))
     draw.polygon([(900, 0), (1200, 0), (1200, 260)], fill=(38, 9, 17))
-    draw.line((70, 145, 1130, 145), fill=(110, 22, 35), width=2)
 
-    title_font = _card_font(43, True)
-    desc_font = _card_font(23)
-    label_font = _card_font(21, True)
-    value_font = _card_font(24)
-    small_font = _card_font(17)
-
-    title = str(getattr(card, "title", None) or "LOLKASTATS")
-    title_lines = textwrap.wrap(title, width=39)[:2]
-    y = 42
+    y = 38
     for line in title_lines:
-        draw.text((72, y), line, font=title_font, fill=(255, 255, 255))
-        y += 52
-    description = str(getattr(card, "description", None) or "")
-    desc_lines = textwrap.wrap(description, width=86)[:2]
-    y = max(y + 2, 105)
+        draw.text((margin, y), line, font=title_font, fill=(255, 255, 255))
+        y += 54
+    y += 4
     for line in desc_lines:
-        draw.text((74, y), line, font=desc_font, fill=(190, 190, 198))
-        y += 30
+        draw.text((margin + 2, y), line, font=desc_font, fill=(190, 190, 198))
+        y += 31
+    draw.line((margin, content_top - 16, width - margin, content_top - 16),
+              fill=(110, 22, 35), width=2)
 
-    top = 175
-    gap_x = 28
-    left = 70
-    tile_w = 516
+    top = content_top
     for pair, row_h in rows:
-        for col, (label, lines) in enumerate(pair):
-            x = left + col * (tile_w + gap_x)
-            draw.rounded_rectangle((x, top, x + tile_w, top + row_h),
-                                   radius=18, fill=(18, 18, 25), outline=(104, 24, 38), width=2)
-            draw.rounded_rectangle((x, top, x + 7, top + row_h),
-                                   radius=3, fill=(225, 28, 48))
-            draw.text((x + 25, top + 18), label[:48], font=label_font, fill=(244, 62, 78))
-            value_y = top + 55
-            for line in lines:
-                draw.text((x + 25, value_y), line[:52], font=value_font, fill=(238, 238, 242))
-                value_y += 31
+        for col, (label_lines, value_lines) in enumerate(pair):
+            x = margin + col * (tile_w + gap_x)
+            draw.rounded_rectangle(
+                (x, top, x + tile_w, top + row_h),
+                radius=18, fill=(18, 18, 25), outline=(104, 24, 38), width=2
+            )
+            draw.rounded_rectangle(
+                (x, top, x + 7, top + row_h),
+                radius=3, fill=(225, 28, 48)
+            )
+            label_y = top + 20
+            for line in label_lines:
+                draw.text((x + 25, label_y), line, font=label_font, fill=(244, 62, 78))
+                label_y += 27
+            value_y = label_y + 12
+            for line in value_lines:
+                draw.text((x + 25, value_y), line, font=value_font, fill=(238, 238, 242))
+                value_y += 33
         top += row_h + 18
 
-    draw.line((70, height - 58, 1130, height - 58), fill=(100, 25, 38), width=2)
-    draw.text((72, height - 43), "LOLKASTATS NETWORK  /  BLACK x RED", font=small_font, fill=(170, 170, 180))
-    draw.text((950, height - 43), "LIVE ANALYTICS", font=small_font, fill=(220, 48, 65))
+    draw.line((margin, height - 58, width - margin, height - 58),
+              fill=(100, 25, 38), width=2)
+    draw.text((margin + 2, height - 43), "LOLKASTATS NETWORK  /  BLACK x RED",
+              font=small_font, fill=(170, 170, 180))
+    draw.text((width - margin - pixel_width("LIVE ANALYTICS", small_font), height - 43),
+              "LIVE ANALYTICS", font=small_font, fill=(220, 48, 65))
+
     output = BytesIO()
     img.save(output, format="PNG", optimize=True)
     output.seek(0)
     return output
-
 
 async def send_card(ctx, card, *, ephemeral=False):
     # LOLKA rejects file attachments in the initial interaction callback.
