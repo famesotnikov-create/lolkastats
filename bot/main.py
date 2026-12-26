@@ -15,7 +15,7 @@ from pathlib import Path
 
 import lolka as discord
 from aiohttp import web
-from news import daily_news_loop, publish_daily_news
+from news import publish_daily_news
 
 # Tracks every server where this bot is installed. It cannot see servers
 # where it has not been added, or platform-wide private/internal metrics.
@@ -290,8 +290,6 @@ async def start_telegram_publisher():
         print("[TELEGRAM] Publisher not started; TELEGRAM_BOT_TOKEN is not set.", flush=True)
         return
     _telegram_task = asyncio.create_task(telegram_polling(), name="telegram-publisher")
-    if _news_task is None or _news_task.done():
-        _news_task = asyncio.create_task(daily_news_loop(), name="daily-lolka-news")
 
 
 @client.event
