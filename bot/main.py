@@ -723,8 +723,7 @@ def render_card_image(card):
     return output
 
 async def send_card(ctx, card, *, ephemeral=False):
-    # LOLKA rejects file attachments in the initial interaction callback.
-    # Defer first, then upload the PNG as a follow-up message.
+    # The user-facing response is the PNG banner only, never a text embed.
     deferred = False
     try:
         print(f"[CARD] rendering title={getattr(card, 'title', 'LOLKASTATS')}", flush=True)
@@ -732,19 +731,19 @@ async def send_card(ctx, card, *, ephemeral=False):
         deferred = True
         image_bytes = render_card_image(card)
         image_file = discord.File(image_bytes, filename="lolkastats-card.png")
-        await ctx.followup.send(embed=card, file=image_file, ephemeral=ephemeral)
+        await ctx.followup.send(file=image_file, ephemeral=ephemeral)
         print("[CARD] image follow-up sent", flush=True)
     except Exception as exc:
         import traceback
         print(f"[CARD ERROR] {type(exc).__name__}: {exc}", flush=True)
         traceback.print_exc()
         try:
-            fallback = "Не получилось отправить PNG-карточку. Текстовая статистика ниже."
+            fallback = "Не получилось отправить PNG-баннер. Ошибка записана в журнал."
             if deferred:
-                await ctx.followup.send(content=fallback, embed=card, ephemeral=ephemeral)
+                await ctx.followup.send(content=fallback, ephemeral=ephemeral)
             else:
-                await ctx.respond(content=fallback, embed=card, ephemeral=ephemeral)
-            print("[CARD] text fallback sent", flush=True)
+                await ctx.respond(content=fallback, ephemeral=ephemeral)
+            print("[CARD] error notice sent", flush=True)
         except Exception as reply_exc:
             print(f"[CARD FALLBACK ERROR] {type(reply_exc).__name__}: {reply_exc}", flush=True)
             traceback.print_exc()
