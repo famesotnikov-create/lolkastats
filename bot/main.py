@@ -636,8 +636,28 @@ def render_card_image(card):
 
 
 async def send_card(ctx, card, *, ephemeral=False):
-    image_file = discord.File(render_card_image(card), filename="lolkastats-card.png")
-    await ctx.respond(embed=card, file=image_file, ephemeral=ephemeral)
+    # Keep command responses alive even if PNG rendering or file upload fails.
+    try:
+        print(f"[CARD] rendering title={getattr(card, 'title', 'LOLKASTATS')}", flush=True)
+        image_bytes = render_card_image(card)
+        image_file = discord.File(image_bytes, filename="lolkastats-card.png")
+        await ctx.respond(embed=card, file=image_file, ephemeral=ephemeral)
+        print("[CARD] image response sent", flush=True)
+    except Exception as exc:
+        import traceback
+        print(f"[CARD ERROR] {type(exc).__name__}: {exc}", flush=True)
+        traceback.print_exc()
+        try:
+            fallback = "Не получилось собрать PNG-карточку. Текстовая статистика ниже."
+            if getattr(ctx, "responded", False):
+                await ctx.followup.send(content=fallback, embed=card, ephemeral=ephemeral)
+            else:
+                await ctx.respond(content=fallback, embed=card, ephemeral=ephemeral)
+            print("[CARD] text fallback sent", flush=True)
+        except Exception as reply_exc:
+            print(f"[CARD FALLBACK ERROR] {type(reply_exc).__name__}: {reply_exc}", flush=True)
+            traceback.print_exc()
+            raise
 
 
 @client.slash_command(name="stats", description="Общая статистика этого сервера")
