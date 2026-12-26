@@ -212,16 +212,26 @@ async def on_ready():
 
 @client.event
 async def on_interaction(interaction):
-    # Bot subclasses must explicitly process commands when overriding this event.
+    # Explicitly dispatch application commands and always acknowledge failures.
     data = getattr(interaction, "data", {}) or {}
-    print(f"[INTERACTION] received id={getattr(interaction, 'id', 'unknown')} "
+    interaction_id = str(getattr(interaction, "id", "unknown"))
+    print(f"[INTERACTION] received id={interaction_id} "
           f"name={data.get('name', 'unknown')} guild={getattr(interaction, 'guild_id', None)}", flush=True)
     try:
         await client.process_application_commands(interaction)
     except Exception as exc:
         import traceback
-        print(f"[INTERACTION ERROR] {type(exc).__name__}: {exc}", flush=True)
+        print(f"[INTERACTION ERROR] id={interaction_id} {type(exc).__name__}: {exc}", flush=True)
         traceback.print_exc()
+        try:
+            response = interaction.response
+            message = "Команда запущена, но при сборе статистики произошла ошибка. Повтори попытку позже."
+            if not response.is_done():
+                await response.send_message(message, ephemeral=True)
+            else:
+                await interaction.followup.send(message, ephemeral=True)
+        except Exception as reply_exc:
+            print(f"[INTERACTION FALLBACK ERROR] {type(reply_exc).__name__}: {reply_exc}", flush=True)
 
 
 @client.event
@@ -229,6 +239,14 @@ async def on_application_command_error(ctx, error):
     import traceback
     print(f"[COMMAND ERROR] {type(error).__name__}: {error}", flush=True)
     traceback.print_exception(type(error), error, error.__traceback__)
+    try:
+        message = "LOLKASTATS поймал внутреннюю ошибку. Попробуй ещё раз; подробности уже записаны в журнал."
+        if getattr(ctx, "responded", False):
+            await ctx.followup.send(message, ephemeral=True)
+        else:
+            await ctx.respond(message, ephemeral=True)
+    except Exception as reply_exc:
+        print(f"[COMMAND ERROR REPLY FAILED] {type(reply_exc).__name__}: {reply_exc}", flush=True)
 
 
 @client.event
