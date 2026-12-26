@@ -186,6 +186,10 @@ def guild_snapshot(guild):
         """SELECT COALESCE(SUM(joins),0) AS joins,COALESCE(SUM(leaves),0) AS leaves
            FROM guild_daily_joins WHERE guild_id=? AND day>=?""", (gid, since)
     ).fetchone()
+    daily_joins = db.execute(
+        """SELECT day,joins,leaves FROM guild_daily_joins
+           WHERE guild_id=? AND day>=? ORDER BY day""", (gid, since)
+    ).fetchall()
     voice = db.execute(
         "SELECT COALESCE(SUM(joins),0) AS total FROM guild_daily_voice WHERE guild_id=? AND day>=?",
         (gid, since)
@@ -199,6 +203,8 @@ def guild_snapshot(guild):
         "joins_7d": int(joins["joins"]), "leaves_7d": int(joins["leaves"]),
         "voice_joins_7d": int(voice["total"]),
         "daily_messages": [{"day": x["day"], "count": int(x["total"])} for x in messages],
+        "daily_joins": [{"day": x["day"], "joins": int(x["joins"]), "leaves": int(x["leaves"])}
+                        for x in daily_joins],
         "top_members": [{"id": x["user_id"], "name": x["username"],
                          "messages": int(x["messages"])} for x in top]
     }
