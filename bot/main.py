@@ -723,12 +723,16 @@ def render_card_image(card):
     return output
 
 async def send_card(ctx, card, *, ephemeral=False):
-    # The user-facing response is the PNG banner only, never a text embed.
-    deferred = False
+    # Send only the PNG. Some LOLKA interactions are already acknowledged
+    # by the framework before this callback runs, so never defer twice.
+    interaction = getattr(ctx, "interaction", None)
+    response = getattr(interaction, "response", None)
+    deferred = bool(response and response.is_done())
     try:
-        print(f"[CARD] rendering title={getattr(card, 'title', 'LOLKASTATS')}", flush=True)
-        await ctx.defer(ephemeral=ephemeral)
-        deferred = True
+        print(f"[CARD] rendering title={getattr(card, 'title', 'LOLKASTATS')} acknowledged={deferred}", flush=True)
+        if not deferred:
+            await ctx.defer(ephemeral=ephemeral)
+            deferred = True
         image_bytes = render_card_image(card)
         image_file = discord.File(image_bytes, filename="lolkastats-card.png")
         await ctx.followup.send(file=image_file, ephemeral=ephemeral)
@@ -739,7 +743,8 @@ async def send_card(ctx, card, *, ephemeral=False):
         traceback.print_exc()
         try:
             fallback = "Не получилось отправить PNG-баннер. Ошибка записана в журнал."
-            if deferred:
+            is_acknowledged = bool(response and response.is_done())
+            if deferred or is_acknowledged:
                 await ctx.followup.send(content=fallback, ephemeral=ephemeral)
             else:
                 await ctx.respond(content=fallback, ephemeral=ephemeral)
