@@ -561,7 +561,7 @@ def render_card_image(card):
     prepared = []
     for field in fields:
         raw = str(field.value or "—")
-        raw = re.sub(r"\\*\\*|__|`", "", raw)
+        raw = re.sub(r"\*\*|__|`", "", raw)
         raw = re.sub(r"🥇|🥈|🥉", "", raw)
         lines = []
         for paragraph in raw.splitlines() or [""]:
