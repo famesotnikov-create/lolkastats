@@ -663,7 +663,7 @@ async def send_card(ctx, card, *, ephemeral=False):
 @client.slash_command(name="stats", description="Общая статистика этого сервера")
 async def slash_stats(ctx):
     if not ctx.guild:
-        return await ctx.respond(embed=banner("Статистика", "Команда работает внутри сервера."), ephemeral=True)
+        return await send_card(ctx, banner("Статистика", "Команда работает внутри сервера."), ephemeral=True)
     data = guild_snapshot(ctx.guild)
     card = banner(f"Обзор сервера · {data['name']}", "Сводка активности за последние 7 дней.")
     metric(card, "Участники", f"{data['members']:,}".replace(",", " "))
@@ -680,7 +680,7 @@ async def slash_stats(ctx):
 @client.slash_command(name="activity", description="Активность сервера за последние 7 дней")
 async def slash_activity(ctx):
     if not ctx.guild:
-        return await ctx.respond(embed=banner("Активность", "Команда работает внутри сервера."), ephemeral=True)
+        return await send_card(ctx, banner("Активность", "Команда работает внутри сервера."), ephemeral=True)
     data = guild_snapshot(ctx.guild)
     counts = {item["day"]: item["count"] for item in data["daily_messages"]}
     days = [(datetime.now(timezone.utc).date() - timedelta(days=i)).isoformat() for i in range(6, -1, -1)]
@@ -697,7 +697,7 @@ async def slash_activity(ctx):
 @client.slash_command(name="rank", description="Топ участников по сообщениям за 7 дней")
 async def slash_rank(ctx):
     if not ctx.guild:
-        return await ctx.respond(embed=banner("Рейтинг", "Команда работает внутри сервера."), ephemeral=True)
+        return await send_card(ctx, banner("Рейтинг", "Команда работает внутри сервера."), ephemeral=True)
     data = guild_snapshot(ctx.guild)
     card = banner(f"Топ участников · {ctx.guild.name}", "Самые активные участники за 7 дней.")
     if not data["top_members"]:
@@ -716,7 +716,7 @@ async def slash_rank(ctx):
 @client.slash_command(name="profile", description="Статистика участника за 7 дней")
 async def slash_profile(ctx, member: discord.Member = None):
     if not ctx.guild:
-        return await ctx.respond(embed=banner("Профиль", "Команда работает внутри сервера."), ephemeral=True)
+        return await send_card(ctx, banner("Профиль", "Команда работает внутри сервера."), ephemeral=True)
     target = member or ctx.author
     since = (datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat()
     row = db.execute("""SELECT username,COALESCE(SUM(count),0) AS messages
@@ -725,7 +725,7 @@ async def slash_profile(ctx, member: discord.Member = None):
     consent = db.execute("SELECT 1 FROM member_consents WHERE guild_id=? AND user_id=?",
                          (str(ctx.guild.id), str(target.id))).fetchone()
     if not consent:
-        return await ctx.respond(embed=banner("Профиль закрыт", "Этот участник не включил персональную статистику. Данные не показываются."), ephemeral=True)
+        return await send_card(ctx, banner("Профиль закрыт", "Этот участник не включил персональную статистику. Данные не показываются."), ephemeral=True)
     messages = int(row["messages"]) if row else 0
     card = banner(f"Профиль · {getattr(target, 'display_name', target.name)}", "Персональная активность за последние 7 дней.")
     card.set_thumbnail(url=target.display_avatar.url)
@@ -744,7 +744,7 @@ async def slash_profile(ctx, member: discord.Member = None):
 @client.slash_command(name="consent", description="Добровольно включить персональную статистику")
 async def slash_consent(ctx):
     if not ctx.guild:
-        return await ctx.respond(embed=banner("Участие", "Команда работает внутри сервера."), ephemeral=True)
+        return await send_card(ctx, banner("Участие", "Команда работает внутри сервера."), ephemeral=True)
     db.execute("""INSERT INTO member_consents(guild_id,user_id,username,consented_at)
                   VALUES(?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET
                   username=excluded.username, consented_at=excluded.consented_at""",
@@ -761,7 +761,7 @@ async def slash_consent(ctx):
 @client.slash_command(name="withdraw", description="Отключить участие и удалить личную статистику")
 async def slash_withdraw(ctx):
     if not ctx.guild:
-        return await ctx.respond(embed=banner("Участие", "Команда работает внутри сервера."), ephemeral=True)
+        return await send_card(ctx, banner("Участие", "Команда работает внутри сервера."), ephemeral=True)
     db.execute("DELETE FROM member_consents WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
     db.execute("DELETE FROM guild_daily_messages WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
     db.execute("DELETE FROM guild_members WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
