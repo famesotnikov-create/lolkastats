@@ -35,7 +35,7 @@ jobs:
       - name: Collect and publish verified LOLKA news
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHANNEL: "@LiveNovostnich"
+          TELEGRAM_CHANNEL: "@LiveNovostnichok"
           NEWS_TIMEZONE: "Europe/Rome"
           NEWS_POST_HOUR: "12"
           FORCE_NEWS: ${{ inputs.force && '1' || '0' }}
