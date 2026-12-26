@@ -21,33 +21,52 @@ function setMetrics(values) {
   });
 }
 
-function drawChart(rows) {
+function lastSevenDays() {
+  const result = [];
+  const today = new Date();
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    result.push(d.toISOString().slice(0, 10));
+  }
+  return result;
+}
+
+function drawChart(messageRows, joinRows) {
   const canvas = $("#chart");
   if (!canvas) return;
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
+  const days = lastSevenDays();
+  const messages = Object.fromEntries(messageRows.map(x => [x.day, Number(x.count || 0)]));
+  const joins = Object.fromEntries(joinRows.map(x => [x.day, Number(x.joins || 0)]));
+  const valuesA = days.map(day => messages[day] || 0);
+  const valuesB = days.map(day => joins[day] || 0);
   const ratio = window.devicePixelRatio || 1;
   canvas.width = Math.round(rect.width * ratio);
   canvas.height = Math.round(rect.height * ratio);
   const ctx = canvas.getContext("2d");
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   const w = rect.width, h = rect.height;
-  const values = rows.map(x => Number(x.count || 0));
-  const max = Math.max(...values, 1);
+  ctx.clearRect(0, 0, w, h);
   ctx.strokeStyle = "#292930";
   ctx.lineWidth = 1;
   for (let i = 0; i < 4; i++) {
     const y = 10 + (h - 20) * i / 3;
     ctx.beginPath(); ctx.moveTo(4, y); ctx.lineTo(w - 4, y); ctx.stroke();
   }
-  if (!values.length) return;
-  ctx.beginPath();
-  values.forEach((v, i) => {
-    const x = 4 + (w - 8) * i / Math.max(values.length - 1, 1);
-    const y = h - 10 - (h - 20) * v / max;
-    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  });
-  ctx.strokeStyle = "#ef4655"; ctx.lineWidth = 2.5; ctx.stroke();
+  const plot = (values, color) => {
+    const max = Math.max(...values, 1);
+    ctx.beginPath();
+    values.forEach((v, i) => {
+      const x = 4 + (w - 8) * i / Math.max(values.length - 1, 1);
+      const y = h - 10 - (h - 20) * v / max;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke();
+  };
+  plot(valuesA, "#ef4655");
+  plot(valuesB, "#67d69b");
 }
 
 function renderTop(rows) {
@@ -70,8 +89,11 @@ function renderTop(rows) {
 function setNotice(message, error = false) {
   const notice = $(".notice span");
   if (notice) notice.innerHTML = message;
-  $("#liveStatus").textContent = error ? "● API ERROR" : "● LIVE";
-  $("#liveStatus").style.color = error ? "#ef4655" : "#67d69b";
+  const status = $("#liveStatus");
+  if (status) {
+    status.textContent = error ? "● API ERROR" : "● LIVE";
+    status.style.color = error ? "#ef4655" : "#67d69b";
+  }
 }
 
 async function loadServers() {
@@ -90,35 +112,49 @@ async function load() {
   try {
     const [overview, servers] = await Promise.all([api("/api/overview"), loadServers()]);
     const tracked = Number(overview.tracked_servers || 0);
-    const members = Number(overview.known_members_total || 0);
-    const messages = Number(overview.messages_7d || 0);
-    const online = (overview.servers || []).reduce((sum, s) => sum + Number(s.online_approx || 0), 0);
-    setMetrics([tracked, members, messages, online]);
-    $("#networkServers").textContent = number(tracked);
-    $("#networkMembers").textContent = number(members);
-    $("#networkMessages").textContent = number(messages);
+    const allStats = await Promise.all(servers.map(async server => {
+      try { return { server, data: await api("/api/stats?guild_id=" + encodeURIComponent(server.id)) }; }
+      catch (error) { return { server, data: null }; }
+    }));
+    const selected = current === "all"
+      ? allStats
+      : allStats.filter(x => String(x.server.id) === decodeURIComponent(current));
+    if (current !== "all" && !selected.length) throw new Error("Выбранный сервер не найден в API");
+
+    const totalMembers = current === "all"
+      ? Number(overview.known_members_total || 0)
+      : Number(selected[0].data?.members ?? selected[0].server.members ?? 0);
+    const totalMessages = selected.reduce((sum, x) => sum + Number(x.data?.messages_7d || 0), 0);
+    const totalOnline = selected.reduce((sum, x) => sum + Number(x.data?.online_approx || 0), 0);
+    const totalJoins = selected.reduce((sum, x) => sum + Number(x.data?.joins_7d || 0), 0);
+    const totalLeaves = selected.reduce((sum, x) => sum + Number(x.data?.leaves_7d || 0), 0);
+    const totalVoice = selected.reduce((sum, x) => sum + Number(x.data?.voice_joins_7d || 0), 0);
+
+    setMetrics([current === "all" ? tracked : selected.length, totalMembers, totalMessages, totalOnline]);
+    $("#networkServers").textContent = number(current === "all" ? tracked : selected.length);
+    $("#networkMembers").textContent = number(totalMembers);
+    $("#networkMessages").textContent = number(totalMessages);
+    $("#networkJoins").textContent = number(totalJoins);
+    $("#networkLeaves").textContent = number(totalLeaves);
+    $("#networkVoice").textContent = number(totalVoice);
     $("#networkCoverage").textContent = "частичное";
-    $("#liveStatus").textContent = "● LIVE · " + tracked + " SERVER" + (tracked === 1 ? "" : "S");
+    $("#liveStatus").textContent = "● LIVE · " + (current === "all" ? tracked : selected.length) + " SERVER" + ((current === "all" ? tracked : selected.length) === 1 ? "" : "S");
     $("#liveStatus").style.color = "#67d69b";
     setNotice("<strong>Живые данные.</strong> Показаны только серверы, где установлен LOLKASTATS. Сейчас подключено: " + tracked + ".");
 
-    let selectedServers = current === "all" ? servers : servers.filter(s => String(s.id) === decodeURIComponent(current));
-    if (current !== "all" && !selectedServers.length) throw new Error("Выбранный сервер не найден в API");
-
-    const stats = await Promise.all(selectedServers.map(async s => {
-      try { return { server: s, data: await api("/api/stats?guild_id=" + encodeURIComponent(s.id)) }; }
-      catch (e) { return { server: s, data: null }; }
-    }));
-
     const leaderboard = [];
-    const daily = {};
-    for (const item of stats) {
+    const dailyMessages = {};
+    const dailyJoins = {};
+    for (const item of selected) {
       if (!item.data) continue;
       (item.data.top_members || []).forEach(m => leaderboard.push({
         ...m, name: m.name, messages: Number(m.messages || 0), server: item.server.name
       }));
       (item.data.daily_messages || []).forEach(d => {
-        daily[d.day] = (daily[d.day] || 0) + Number(d.count || 0);
+        dailyMessages[d.day] = (dailyMessages[d.day] || 0) + Number(d.count || 0);
+      });
+      (item.data.daily_joins || []).forEach(d => {
+        dailyJoins[d.day] = (dailyJoins[d.day] || 0) + Number(d.joins || 0);
       });
     }
     const combined = Object.values(leaderboard.reduce((acc, m) => {
@@ -128,7 +164,10 @@ async function load() {
       return acc;
     }, {}));
     renderTop(combined);
-    drawChart(Object.keys(daily).sort().map(day => ({ day, count: daily[day] })));
+    drawChart(
+      Object.entries(dailyMessages).map(([day, count]) => ({ day, count })),
+      Object.entries(dailyJoins).map(([day, joins]) => ({ day, joins }))
+    );
 
     const activityTitle = $(".charts .panel:first-child .panel-head h2");
     const communityTitle = $(".charts .panel:nth-child(2) .panel-head h2");
@@ -159,6 +198,6 @@ document.querySelectorAll("[data-page]").forEach(button => button.addEventListen
 }));
 
 $("#menu").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
-window.addEventListener("resize", drawChart);
+window.addEventListener("resize", () => load());
 load();
 setInterval(load, 60000);
