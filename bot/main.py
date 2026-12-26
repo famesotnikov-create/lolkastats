@@ -1,5 +1,9 @@
 import os
 import sqlite3
+import secrets
+from urllib.parse import urlencode
+
+import aiohttp
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -38,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tracked_guilds (
   guild_id TEXT PRIMARY KEY, name TEXT NOT NULL, member_count INTEGER DEFAULT 0,
   first_seen TEXT NOT NULL, last_seen TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
 """
 
 if DATABASE_URL:
@@ -278,6 +283,56 @@ async def stats(request):
     return web.json_response(guild_snapshot(guild))
 
 
+async def connect_start(request):
+    client_id = os.getenv('LOLKA_CLIENT_ID', '1025073102816256')
+    redirect_uri = os.getenv('LOLKA_REDIRECT_URI', 'https://lolkastats-bot.onrender.com/oauth/callback')
+    state = secrets.token_urlsafe(32)
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    db.execute('INSERT INTO oauth_states(state,expires_at) VALUES(?,?)', (state, expires))
+    db.commit()
+    params = {'client_id': client_id, 'response_type': 'code', 'redirect_uri': redirect_uri,
+              'scope': 'bot', 'permissions': '68608', 'state': state}
+    raise web.HTTPFound('https://lolka.app/oauth2/authorize?' + urlencode(params))
+
+
+async def oauth_callback(request):
+    state = request.query.get('state', '')
+    code = request.query.get('code', '')
+    error = request.query.get('error')
+    row = db.execute('SELECT expires_at FROM oauth_states WHERE state=?', (state,)).fetchone() if state else None
+    if not row or row['expires_at'] < now_iso():
+        return web.Response(text='Ссылка авторизации недействительна или устарела. Начни подключение заново.', status=400)
+    db.execute('DELETE FROM oauth_states WHERE state=?', (state,))
+    db.commit()
+    if error or not code:
+        return web.Response(text='Авторизация отменена. Бот не был подключён.', status=400)
+    client_id = os.getenv('LOLKA_CLIENT_ID', '1025073102816256')
+    client_secret = os.getenv('LOLKA_CLIENT_SECRET')
+    redirect_uri = os.getenv('LOLKA_REDIRECT_URI', 'https://lolkastats-bot.onrender.com/oauth/callback')
+    if not client_secret:
+        return web.Response(text='На сервере не настроен Client Secret. Обратись к владельцу LOLKASTATS.', status=503)
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                'https://lolka.app/api/bot/v10/oauth2/token',
+                data={'grant_type': 'authorization_code', 'code': code, 'redirect_uri': redirect_uri},
+                auth=aiohttp.BasicAuth(client_id, client_secret),
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as response:
+                result = await response.json(content_type=None)
+                if response.status >= 400:
+                    print('OAuth exchange failed with HTTP', response.status, result.get('error', 'unknown'))
+                    return web.Response(text='LOЛКА не приняла авторизацию. Проверь Client ID, Client Secret и Redirect URI.', status=502)
+    except Exception as exc:
+        print('OAuth callback error:', type(exc).__name__)
+        return web.Response(text='Не удалось завершить подключение. Попробуй позже.', status=502)
+    guild = result.get('guild') or {}
+    guild_id = request.query.get('guild_id') or guild.get('id', '')
+    if not guild_id:
+        return web.Response(text='Авторизация прошла, но сервер не вернулся в ответе LOLKA.', status=400)
+    raise web.HTTPFound('https://famesotnikov-create.github.io/lolkastats/?connect=success&guild_id=' + str(guild_id))
+
+
 async def health(request):
     return web.json_response({
         "ok": True, "bot_connected": client.is_ready(),
@@ -301,6 +356,8 @@ async def cors_middleware(request, handler):
 async def start_api():
     app = web.Application(middlewares=[cors_middleware])
     app.router.add_get("/health", health)
+    app.router.add_get("/connect", connect_start)
+    app.router.add_get("/oauth/callback", oauth_callback)
     app.router.add_get("/api/overview", overview)
     app.router.add_get("/api/servers", servers)
     app.router.add_get("/api/stats", stats)
