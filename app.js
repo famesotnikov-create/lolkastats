@@ -140,7 +140,7 @@ async function load() {
     $("#networkCoverage").textContent = "частичное";
     $("#liveStatus").textContent = "● LIVE · " + (current === "all" ? tracked : selected.length) + " SERVER" + ((current === "all" ? tracked : selected.length) === 1 ? "" : "S");
     $("#liveStatus").style.color = "#67d69b";
-    setNotice("<strong>Живые данные.</strong> Показаны только серверы, где установлен LOLKASTATS. Сейчас подключено: " + tracked + ".");
+    if (new URLSearchParams(location.search).get("connect") === "success") { setNotice("<strong>Авторизация завершена.</strong> Теперь проверь, что бот появился на выбранном сервере. Статистика начнёт поступать после подключения бота."); } else if (overview.storage_backend === "sqlite_ephemeral") { setNotice("<strong>Живые данные.</strong> Подключено серверов: " + tracked + ". Внимание: временное хранилище может сбрасывать историю после перезапуска сервиса."); } else { setNotice("<strong>Живые данные.</strong> Показаны только серверы, где установлен LOLKASTATS. Сейчас подключено: " + tracked + "."); }
 
     const leaderboard = [];
     const dailyMessages = {};
