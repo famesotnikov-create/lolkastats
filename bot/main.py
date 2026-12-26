@@ -1,6 +1,10 @@
 import os
 import sqlite3
 import secrets
+import textwrap
+from io import BytesIO
+
+from PIL import Image, ImageDraw, ImageFont
 from urllib.parse import urlencode
 
 import aiohttp
@@ -514,6 +518,101 @@ def progress_bar(value, maximum, width=12):
     return "█" * filled + "░" * (width - filled)
 
 
+def _card_font(size, bold=False):
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ]
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            pass
+    return ImageFont.load_default()
+
+
+def render_card_image(card):
+    fields = list(getattr(card, "fields", []) or [])
+    prepared = []
+    for field in fields:
+        raw = str(field.value or "—")
+        lines = []
+        for paragraph in raw.splitlines() or [""]:
+            lines.extend(textwrap.wrap(paragraph, width=43, break_long_words=True) or [""])
+        prepared.append((str(field.name), lines[:9]))
+
+    rows = []
+    for i in range(0, len(prepared), 2):
+        pair = prepared[i:i + 2]
+        row_height = max([112 + 31 * len(item[1]) for item in pair] or [150])
+        rows.append((pair, row_height))
+
+    height = 190 + sum(h + 18 for _, h in rows) + 70
+    height = max(520, min(height, 1800))
+    width = 1200
+    img = Image.new("RGB", (width, height), (8, 8, 12))
+    draw = ImageDraw.Draw(img)
+
+    # Dark graphite background with a restrained red glow and diagonal accents.
+    for y in range(height):
+        t = y / max(1, height)
+        red = int(22 - 13 * t)
+        draw.line((0, y, width, y), fill=(red, 8, 14))
+    draw.rectangle((0, 0, width, 13), fill=(224, 28, 48))
+    draw.polygon([(900, 0), (1200, 0), (1200, 260)], fill=(38, 9, 17))
+    draw.line((70, 145, 1130, 145), fill=(110, 22, 35), width=2)
+
+    title_font = _card_font(43, True)
+    desc_font = _card_font(23)
+    label_font = _card_font(21, True)
+    value_font = _card_font(24)
+    small_font = _card_font(17)
+
+    title = str(getattr(card, "title", None) or "LOLKASTATS")
+    title_lines = textwrap.wrap(title, width=39)[:2]
+    y = 42
+    for line in title_lines:
+        draw.text((72, y), line, font=title_font, fill=(255, 255, 255))
+        y += 52
+    description = str(getattr(card, "description", None) or "")
+    desc_lines = textwrap.wrap(description, width=86)[:2]
+    y = max(y + 2, 105)
+    for line in desc_lines:
+        draw.text((74, y), line, font=desc_font, fill=(190, 190, 198))
+        y += 30
+
+    top = 175
+    gap_x = 28
+    left = 70
+    tile_w = 516
+    for pair, row_h in rows:
+        for col, (label, lines) in enumerate(pair):
+            x = left + col * (tile_w + gap_x)
+            draw.rounded_rectangle((x, top, x + tile_w, top + row_h),
+                                   radius=18, fill=(18, 18, 25), outline=(104, 24, 38), width=2)
+            draw.rounded_rectangle((x, top, x + 7, top + row_h),
+                                   radius=3, fill=(225, 28, 48))
+            draw.text((x + 25, top + 18), label[:48], font=label_font, fill=(244, 62, 78))
+            value_y = top + 55
+            for line in lines:
+                draw.text((x + 25, value_y), line[:52], font=value_font, fill=(238, 238, 242))
+                value_y += 31
+        top += row_h + 18
+
+    draw.line((70, height - 58, 1130, height - 58), fill=(100, 25, 38), width=2)
+    draw.text((72, height - 43), "LOLKASTATS NETWORK  /  BLACK x RED", font=small_font, fill=(170, 170, 180))
+    draw.text((950, height - 43), "LIVE ANALYTICS", font=small_font, fill=(220, 48, 65))
+    output = BytesIO()
+    img.save(output, format="PNG", optimize=True)
+    output.seek(0)
+    return output
+
+
+async def send_card(ctx, card, *, ephemeral=False):
+    image_file = discord.File(render_card_image(card), filename="lolkastats-card.png")
+    await ctx.respond(embed=card, file=image_file, ephemeral=ephemeral)
+
+
 @client.slash_command(name="stats", description="Общая статистика этого сервера")
 async def slash_stats(ctx):
     if not ctx.guild:
@@ -528,7 +627,7 @@ async def slash_stats(ctx):
     metric(card, "Входы в голосовые", data["voice_joins_7d"])
     card.add_field(name="Сбор данных", value="Общая активность считается без сохранения текста сообщений. Персональный рейтинг — только для участников, включивших /consent.", inline=False)
     card.set_footer(text="*Онлайн — приблизительная оценка по доступным статусам · LOLKASTATS")
-    await ctx.respond(embed=card)
+    await send_card(ctx, card)
 
 
 @client.slash_command(name="activity", description="Активность сервера за последние 7 дней")
@@ -545,7 +644,7 @@ async def slash_activity(ctx):
     metric(card, "Среднее за день", f"{data['messages_7d'] / 7:.1f}")
     card.add_field(name="По дням", value="\n".join(lines), inline=False)
     card.add_field(name="Важно", value="Счётчик включает сообщения сервера, но не сохраняет их содержание.", inline=False)
-    await ctx.respond(embed=card)
+    await send_card(ctx, card)
 
 
 @client.slash_command(name="rank", description="Топ участников по сообщениям за 7 дней")
@@ -564,7 +663,7 @@ async def slash_rank(ctx):
             lines.append(f"{medal} **{item['name']}**\n　`{item['messages']:,}` сообщений".replace(",", " "))
         card.add_field(name="Лидерборд", value="\n".join(lines), inline=False)
         card.add_field(name="Конфиденциальность", value="В рейтинге только участники, которые сами включили участие через /consent.", inline=False)
-    await ctx.respond(embed=card)
+    await send_card(ctx, card)
 
 
 @client.slash_command(name="profile", description="Статистика участника за 7 дней")
@@ -586,7 +685,7 @@ async def slash_profile(ctx, member: discord.Member = None):
     metric(card, "Сообщения", f"{messages:,}".replace(",", " "))
     metric(card, "Среднее в день", f"{messages / 7:.1f}")
     card.add_field(name="Статус участия", value="🟢 Добровольное участие включено", inline=False)
-    await ctx.respond(embed=card)
+    await send_card(ctx, card)
 
 
 @client.slash_command(name="consent", description="Добровольно включить персональную статистику")
