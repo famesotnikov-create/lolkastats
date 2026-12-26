@@ -199,9 +199,36 @@ async def on_ready():
     # invoke discord.py's setup_hook override consistently.
     await start_api()
     await register_commands()
+    # Populate pylolka's internal command-ID cache as well as the REST registry.
+    try:
+        await client.sync_commands()
+        print("[COMMANDS] pylolka command cache synchronized", flush=True)
+    except Exception as exc:
+        print(f"[COMMANDS] pylolka sync failed: {type(exc).__name__}: {exc}", flush=True)
     for guild in client.guilds:
         track_guild(guild)
     db.commit()
+
+
+@client.event
+async def on_interaction(interaction):
+    # Bot subclasses must explicitly process commands when overriding this event.
+    data = getattr(interaction, "data", {}) or {}
+    print(f"[INTERACTION] received id={getattr(interaction, 'id', 'unknown')} "
+          f"name={data.get('name', 'unknown')} guild={getattr(interaction, 'guild_id', None)}", flush=True)
+    try:
+        await client.process_application_commands(interaction)
+    except Exception as exc:
+        import traceback
+        print(f"[INTERACTION ERROR] {type(exc).__name__}: {exc}", flush=True)
+        traceback.print_exc()
+
+
+@client.event
+async def on_application_command_error(ctx, error):
+    import traceback
+    print(f"[COMMAND ERROR] {type(error).__name__}: {error}", flush=True)
+    traceback.print_exception(type(error), error, error.__traceback__)
 
 
 @client.event
