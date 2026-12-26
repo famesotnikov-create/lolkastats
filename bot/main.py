@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS tracked_guilds (
 CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS guild_daily_totals (guild_id TEXT NOT NULL, day TEXT NOT NULL, messages INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild_id,day));
 CREATE TABLE IF NOT EXISTS member_consents (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, consented_at TEXT NOT NULL, PRIMARY KEY(guild_id,user_id));
+CREATE TABLE IF NOT EXISTS privacy_migrations (version INTEGER PRIMARY KEY);
 """
 
 if DATABASE_URL:
@@ -79,6 +80,13 @@ else:
 
 db.executescript(SCHEMA)
 db.commit()
+
+# Remove personal records collected before explicit member opt-in was introduced.
+if not db.execute('SELECT 1 FROM privacy_migrations WHERE version=1').fetchone():
+    db.execute('DELETE FROM guild_daily_messages')
+    db.execute('DELETE FROM guild_members')
+    db.execute('INSERT INTO privacy_migrations(version) VALUES(1)')
+    db.commit()
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -143,9 +151,11 @@ async def on_guild_join(guild):
 
 @client.event
 async def on_guild_remove(guild):
-    db.execute("DELETE FROM tracked_guilds WHERE guild_id=?", (str(guild.id),))
+    gid = str(guild.id)
+    for table in ("tracked_guilds", "guild_daily_messages", "guild_members", "guild_daily_joins", "guild_daily_voice", "guild_daily_totals", "member_consents"):
+        db.execute(f"DELETE FROM {table} WHERE guild_id=?", (gid,))
     db.commit()
-    print(f"Removed from server: {guild.id}")
+    print(f"Removed server data: {guild.id}")
 
 
 @client.event
