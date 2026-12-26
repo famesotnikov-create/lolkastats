@@ -77,19 +77,26 @@ async def fetch_text(session, url):
 
 async def collect_sources():
     timeout = aiohttp.ClientTimeout(total=18, connect=6)
+    parser = TelegramPreviewParser()
+    roadmap_html = ""
+    pypi_data = None
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        tg_html = await fetch_text(session, OFFICIAL_TG)
-        parser = TelegramPreviewParser()
-        parser.feed(tg_html)
-        roadmap_html = await fetch_text(session, ROADMAP)
-        pypi_data = None
+        try:
+            tg_html = await fetch_text(session, OFFICIAL_TG)
+            parser.feed(tg_html)
+        except Exception as exc:
+            print(f"[NEWS] Official Telegram source unavailable: {type(exc).__name__}", flush=True)
+        try:
+            roadmap_html = await fetch_text(session, ROADMAP)
+        except Exception as exc:
+            print(f"[NEWS] Official roadmap unavailable: {type(exc).__name__}", flush=True)
         try:
             async with session.get(PYPI) as response:
                 if response.status == 200:
                     pypi_data = await response.json()
         except Exception as exc:
             print(f"[NEWS] PyPI source unavailable: {type(exc).__name__}", flush=True)
-        return parser.items, roadmap_html, pypi_data
+    return parser.items, roadmap_html, pypi_data
 
 def clean_text(value):
     value = html.unescape(re.sub(r"<[^>]+>", " ", value or ""))
