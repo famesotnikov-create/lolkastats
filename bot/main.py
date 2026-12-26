@@ -151,7 +151,7 @@ COMMAND_DEFINITIONS = [
     {"name": "activity", "description": "Активность сервера за последние 7 дней", "type": 1},
     {"name": "rank", "description": "Топ участников по сообщениям за 7 дней", "type": 1},
     {"name": "profile", "description": "Статистика участника за 7 дней", "type": 1},
-    {"name": "consent", "description": "Добровольно включить персональную статистику", "type": 1},
+    {"name": "consent", "description": "Включить личный профиль, XP и персональный рейтинг", "type": 1},
     {"name": "withdraw", "description": "Отключить участие и удалить личную статистику", "type": 1},
     {"name": "help", "description": "Список команд LOLKASTATS", "type": 1},
     {"name": "level", "description": "Уровень и опыт участника", "type": 1},
@@ -764,7 +764,7 @@ async def slash_stats(ctx):
     metric(card, "Новые участники", data["joins_7d"])
     metric(card, "Покинули сервер", data["leaves_7d"])
     metric(card, "Входы в голосовые", data["voice_joins_7d"])
-    card.add_field(name="Сбор данных", value="Общая активность считается без сохранения текста сообщений. Персональный рейтинг — только для участников, включивших /consent.", inline=False)
+    card.add_field(name="Сбор данных", value="Общая статистика автоматически учитывает активность всех участников: только суммарные счётчики, без текста сообщений. Личные профили, XP и рейтинги по никам включаются отдельно через /consent.", inline=False)
     card.set_footer(text="*Онлайн — приблизительная оценка по доступным статусам · LOLKASTATS")
     await send_card(ctx, card)
 
@@ -782,7 +782,7 @@ async def slash_activity(ctx):
     metric(card, "Всего сообщений", f"{data['messages_7d']:,}".replace(",", " "))
     metric(card, "Среднее за день", f"{data['messages_7d'] / 7:.1f}")
     card.add_field(name="По дням", value="\n".join(lines), inline=False)
-    card.add_field(name="Важно", value="Счётчик включает сообщения сервера, но не сохраняет их содержание.", inline=False)
+    card.add_field(name="Важно", value="Счётчик автоматически учитывает сообщения всех участников сервера. Содержание сообщений не читается и не сохраняется.", inline=False)
     await send_card(ctx, card)
 
 
@@ -843,8 +843,8 @@ async def slash_consent(ctx):
                (str(ctx.guild.id), str(ctx.author.id), getattr(ctx.author, "display_name", ctx.author.name), now_iso()))
     ensure_member(ctx.guild, ctx.author)
     db.commit()
-    card = banner("Участие включено", "🟢 Персональная статистика активирована.")
-    card.add_field(name="Что будет учитываться", value="Твой ник и количество сообщений — для персонального профиля и рейтинга этого сервера.", inline=False)
+    card = banner("Личный профиль включён", "🟢 Включена дополнительная персональная статистика. Для общей статистики сервера эта команда не нужна.")
+    card.add_field(name="Что будет учитываться", value="Твой ник, личное количество сообщений и XP — для профиля, уровня и рейтинга этого сервера.", inline=False)
     card.add_field(name="Контроль", value="В любой момент используй /withdraw, чтобы отключить участие и удалить свою персональную статистику.", inline=False)
     card.add_field(name="Политика конфиденциальности", value="https://famesotnikov-create.github.io/lolkastats/privacy.html", inline=False)
     await send_card(ctx, card, ephemeral=True)
@@ -893,7 +893,7 @@ async def slash_level(ctx, member: discord.Member = None):
     metric(card, "До следующего", f"{needed - into_level} XP")
     metric(card, "Сообщения за период сбора", int(messages["total"]))
     card.add_field(name="Прогресс уровня", value=f"{progress_bar(into_level, needed, 22)}  {into_level}/{needed} XP", inline=False)
-    card.add_field(name="Начисление опыта", value="10 XP за сообщение, не чаще одного раза в минуту. Только после /consent.", inline=False)
+    card.add_field(name="Начисление опыта", value="10 XP за сообщение, не чаще одного раза в минуту. XP начисляется после добровольного включения личного профиля через /consent.", inline=False)
     await send_card(ctx, card)
 
 
@@ -969,11 +969,11 @@ async def slash_help(ctx):
     card = banner("Команды", "Инструменты аналитики сообщества.")
     card.add_field(name="/stats", value="Общая сводка: участники, онлайн, сообщения, входы и выходы.", inline=False)
     card.add_field(name="/activity", value="График активности по дням за неделю.", inline=False)
-    card.add_field(name="/rank", value="Топ участников по сообщениям — только с добровольным согласием.", inline=False)
-    card.add_field(name="/profile", value="Твой профиль или профиль выбранного участника, если он дал согласие.", inline=False)
-    card.add_field(name="/consent", value="Включить персональную статистику.", inline=False)
+    card.add_field(name="/rank", value="Топ участников, включивших личную статистику. Общие счётчики сервера учитывают всех.", inline=False)
+    card.add_field(name="/profile", value="Личный профиль участника, если он добровольно включил персональную статистику.", inline=False)
+    card.add_field(name="/consent", value="Необязательно: включить личный профиль, XP и персональный рейтинг. Общая статистика работает и без этой команды.", inline=False)
     card.add_field(name="/withdraw", value="Отключить участие и удалить персональную статистику.", inline=False)
-    card.add_field(name="/level", value="Уровень, опыт и прогресс.", inline=False)
+    card.add_field(name="/level", value="Уровень, опыт и прогресс для участников с включённым личным профилем.", inline=False)
     card.add_field(name="/voice", value="Текущие голосовые каналы и участники.", inline=False)
     card.add_field(name="/online", value="Оценка текущего онлайна сервера.", inline=False)
     card.add_field(name="/networktop", value="Топ участников по подключённым серверам.", inline=False)
