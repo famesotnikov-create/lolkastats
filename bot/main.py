@@ -2,6 +2,7 @@ import os
 import sqlite3
 import secrets
 import textwrap
+import re
 from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont
@@ -316,6 +317,7 @@ async def on_message(message):
         db.execute('DELETE FROM member_consents WHERE guild_id=? AND user_id=?', (gid, uid))
         db.execute('DELETE FROM guild_daily_messages WHERE guild_id=? AND user_id=?', (gid, uid))
         db.execute('DELETE FROM guild_members WHERE guild_id=? AND user_id=?', (gid, uid))
+        db.execute('DELETE FROM member_progress WHERE guild_id=? AND user_id=?', (gid, uid))
         db.commit()
         await message.channel.send('LOLKASTATS: участие отключено, персональная статистика удалена.')
         return
@@ -559,6 +561,8 @@ def render_card_image(card):
     prepared = []
     for field in fields:
         raw = str(field.value or "—")
+        raw = re.sub(r"\\*\\*|__|`", "", raw)
+        raw = re.sub(r"🥇|🥈|🥉", "", raw)
         lines = []
         for paragraph in raw.splitlines() or [""]:
             lines.extend(textwrap.wrap(paragraph, width=43, break_long_words=True) or [""])
@@ -707,6 +711,12 @@ async def slash_profile(ctx, member: discord.Member = None):
     card.set_thumbnail(url=target.display_avatar.url)
     metric(card, "Сообщения", f"{messages:,}".replace(",", " "))
     metric(card, "Среднее в день", f"{messages / 7:.1f}")
+    progress_row = db.execute("SELECT xp FROM member_progress WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(target.id))).fetchone()
+    xp = int(progress_row["xp"]) if progress_row else 0
+    level, into_level, needed = level_values(xp)
+    metric(card, "Уровень", level)
+    metric(card, "Опыт", f"{xp:,} XP".replace(",", " "))
+    card.add_field(name="Прогресс уровня", value=f"{progress_bar(into_level, needed, 18)}  {into_level}/{needed} XP", inline=False)
     card.add_field(name="Статус участия", value="🟢 Добровольное участие включено", inline=False)
     await send_card(ctx, card)
 
@@ -851,6 +861,11 @@ async def slash_help(ctx):
     card.add_field(name="/profile", value="Твой профиль или профиль выбранного участника, если он дал согласие.", inline=False)
     card.add_field(name="/consent", value="Включить персональную статистику.", inline=False)
     card.add_field(name="/withdraw", value="Отключить участие и удалить персональную статистику.", inline=False)
+    card.add_field(name="/level", value="Уровень, опыт и прогресс.", inline=False)
+    card.add_field(name="/voice", value="Текущие голосовые каналы и участники.", inline=False)
+    card.add_field(name="/online", value="Оценка текущего онлайна сервера.", inline=False)
+    card.add_field(name="/networktop", value="Топ участников по подключённым серверам.", inline=False)
+    card.add_field(name="/servertop", value="Рейтинг подключённых серверов.", inline=False)
     card.add_field(name="LOLKASTATS Network", value="Политика и информация: https://famesotnikov-create.github.io/lolkastats/", inline=False)
     await send_card(ctx, card, ephemeral=True)
 
