@@ -636,20 +636,24 @@ def render_card_image(card):
 
 
 async def send_card(ctx, card, *, ephemeral=False):
-    # Keep command responses alive even if PNG rendering or file upload fails.
+    # LOLKA rejects file attachments in the initial interaction callback.
+    # Defer first, then upload the PNG as a follow-up message.
+    deferred = False
     try:
         print(f"[CARD] rendering title={getattr(card, 'title', 'LOLKASTATS')}", flush=True)
+        await ctx.defer(ephemeral=ephemeral)
+        deferred = True
         image_bytes = render_card_image(card)
         image_file = discord.File(image_bytes, filename="lolkastats-card.png")
-        await ctx.respond(embed=card, file=image_file, ephemeral=ephemeral)
-        print("[CARD] image response sent", flush=True)
+        await ctx.followup.send(embed=card, file=image_file, ephemeral=ephemeral)
+        print("[CARD] image follow-up sent", flush=True)
     except Exception as exc:
         import traceback
         print(f"[CARD ERROR] {type(exc).__name__}: {exc}", flush=True)
         traceback.print_exc()
         try:
-            fallback = "Не получилось собрать PNG-карточку. Текстовая статистика ниже."
-            if getattr(ctx, "responded", False):
+            fallback = "Не получилось отправить PNG-карточку. Текстовая статистика ниже."
+            if deferred:
                 await ctx.followup.send(content=fallback, embed=card, ephemeral=ephemeral)
             else:
                 await ctx.respond(content=fallback, embed=card, ephemeral=ephemeral)
