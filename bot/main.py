@@ -163,6 +163,7 @@ COMMAND_DEFINITIONS = [
 
 
 async def register_commands():
+    """Register guild-scoped commands only; never let a slow global API block bot startup."""
     token = os.getenv("LOLKA_BOT_TOKEN")
     app_id = os.getenv("LOLKA_CLIENT_ID", "1025073102816256")
     if not token:
@@ -170,37 +171,25 @@ async def register_commands():
         return
     headers = {"Authorization": f"Bot {token}", "Content-Type": "application/json"}
     base = "https://lolka.app/api/bot/v10"
-    async with aiohttp.ClientSession(headers=headers) as session:
-        # Guild commands are immediate, so the owner can test without waiting
-        # for the global command cache to refresh.
+    timeout = aiohttp.ClientTimeout(total=8, connect=4, sock_read=6)
+    async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
         for guild in client.guilds:
             url = f"{base}/applications/{app_id}/guilds/{guild.id}/commands"
-            async with session.put(url, json=COMMAND_DEFINITIONS,
-                                   timeout=aiohttp.ClientTimeout(total=20)) as response:
-                body = await response.text()
-                if response.status >= 300:
-                    print(f"[COMMANDS] Guild registration failed: HTTP {response.status}: {body[:500]}", flush=True)
-                else:
-                    try:
-                        registered = await response.json()
-                        names = [item.get("name") for item in registered]
-                    except Exception:
-                        names = []
-                    print(f"[COMMANDS] Guild commands registered for {guild.name}: {names}", flush=True)
-        # Also publish globally for every server where LOLKASTATS is installed.
-        url = f"{base}/applications/{app_id}/commands"
-        async with session.put(url, json=COMMAND_DEFINITIONS,
-                               timeout=aiohttp.ClientTimeout(total=20)) as response:
-            body = await response.text()
-            if response.status >= 300:
-                print(f"[COMMANDS] Global registration failed: HTTP {response.status}: {body[:500]}", flush=True)
-            else:
-                try:
-                    registered = await response.json()
-                    names = [item.get("name") for item in registered]
-                except Exception:
-                    names = []
-                print(f"[COMMANDS] Global commands registered: {names}", flush=True)
+            try:
+                async with session.put(url, json=COMMAND_DEFINITIONS) as response:
+                    body = await response.text()
+                    if response.status >= 300:
+                        print(f"[COMMANDS] Guild registration failed for {guild.name}: HTTP {response.status}: {body[:300]}", flush=True)
+                    else:
+                        try:
+                            registered = await response.json()
+                            names = [item.get("name") for item in registered]
+                        except Exception:
+                            names = []
+                        print(f"[COMMANDS] Guild commands registered for {guild.name}: {names}", flush=True)
+            except Exception as exc:
+                print(f"[COMMANDS] Guild registration error for {guild.name}: {type(exc).__name__}: {exc}", flush=True)
+    print("[COMMANDS] Guild registration pass finished; global registration skipped to keep startup reliable.", flush=True)
 
 
 @client.event
@@ -210,7 +199,10 @@ async def on_ready():
     # Start the HTTP API from on_ready as well: some LOLKA client builds do not
     # invoke discord.py's setup_hook override consistently.
     await start_api()
-    await register_commands()
+    try:
+        await asyncio.wait_for(register_commands(), timeout=12)
+    except Exception as exc:
+        print(f"[COMMANDS] Registration skipped after {type(exc).__name__}: {exc}; continuing startup.", flush=True)
     # Populate pylolka's internal command-ID cache as well as the REST registry.
     try:
         await client.sync_commands()
