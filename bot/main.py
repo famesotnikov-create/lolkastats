@@ -9,12 +9,11 @@ from aiohttp import web
 # Tracks every server where this bot is installed. It cannot see servers
 # where it has not been added, or platform-wide private/internal metrics.
 DB_PATH = os.getenv("DATABASE_PATH", "data/lolkastats.sqlite3")
+DATABASE_URL = os.getenv("DATABASE_URL")
 PORT = int(os.getenv("PORT", "8080"))
 Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
 
-db = sqlite3.connect(DB_PATH, check_same_thread=False)
-db.row_factory = sqlite3.Row
-db.executescript("""
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS guild_daily_messages (
   guild_id TEXT NOT NULL, day TEXT NOT NULL, user_id TEXT NOT NULL,
   username TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0,
@@ -39,7 +38,39 @@ CREATE TABLE IF NOT EXISTS tracked_guilds (
   guild_id TEXT PRIMARY KEY, name TEXT NOT NULL, member_count INTEGER DEFAULT 0,
   first_seen TEXT NOT NULL, last_seen TEXT NOT NULL
 );
-""")
+"""
+
+if DATABASE_URL:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+
+    class PostgresDatabase:
+        def __init__(self, url):
+            self.connection = psycopg2.connect(url, sslmode="require")
+            self.connection.autocommit = True
+
+        def execute(self, query, params=()):
+            cursor = self.connection.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(query.replace("?", "%s"), params)
+            return cursor
+
+        def executescript(self, script):
+            cursor = self.connection.cursor()
+            for statement in script.split(";"):
+                if statement.strip():
+                    cursor.execute(statement)
+
+        def commit(self):
+            pass
+
+    db = PostgresDatabase(DATABASE_URL)
+    STORAGE_BACKEND = "postgres"
+else:
+    db = sqlite3.connect(DB_PATH, check_same_thread=False)
+    db.row_factory = sqlite3.Row
+    STORAGE_BACKEND = "sqlite_ephemeral"
+
+db.executescript(SCHEMA)
 db.commit()
 
 intents = discord.Intents.default()
@@ -215,6 +246,7 @@ async def overview(request):
     return web.json_response({
         "source": "live" if client.is_ready() else "connecting",
         "bot_connected": client.is_ready(),
+        "storage_backend": STORAGE_BACKEND,
         "tracked_servers": len(snapshots),
         "known_members_total": sum(int(s["members"]) for s in snapshots),
         "messages_7d": sum(int(s["messages_7d"]) for s in snapshots),
@@ -249,6 +281,7 @@ async def stats(request):
 async def health(request):
     return web.json_response({
         "ok": True, "bot_connected": client.is_ready(),
+        "storage_backend": STORAGE_BACKEND,
         "tracked_servers": len(client.guilds)
     })
 
