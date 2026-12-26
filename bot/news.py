@@ -211,6 +211,10 @@ async def publish_daily_news():
     return {"message_id": result.get("message_id"), "type": kind, "source": source, "title": title}
 
 if __name__ == "__main__":
+    import sys
+    if os.getenv("FORCE_NEWS") != "1" and datetime.now(LOCAL_TZ).hour != POST_HOUR:
+        print(f"[NEWS] Skip: local time is not {POST_HOUR:02d}:00 {LOCAL_TZ.key}", flush=True)
+        sys.exit(0)
     asyncio.run(publish_daily_news())
 
 async def daily_news_loop():
