@@ -216,17 +216,43 @@ async def on_ready():
 
 @client.event
 async def on_interaction(interaction):
-    # Explicitly dispatch application commands and always acknowledge failures.
+    # Dispatch by command name as a fallback: LOLKA can return a command ID
+    # that is not present in pylolka's internal ID cache after REST registration.
     data = getattr(interaction, "data", {}) or {}
     interaction_id = str(getattr(interaction, "id", "unknown"))
-    print(f"[INTERACTION] received id={interaction_id} "
-          f"name={data.get('name', 'unknown')} guild={getattr(interaction, 'guild_id', None)}", flush=True)
+    command_name = data.get("name")
+    guild_id = getattr(interaction, "guild_id", None)
+    commands = list(getattr(client, "application_commands", []) or [])
+    commands += list(getattr(client, "pending_application_commands", []) or [])
+    cache = getattr(client, "_application_commands", {}) or {}
+    print(
+        f"[INTERACTION] received id={interaction_id} name={command_name} guild={guild_id} "
+        f"command_id={data.get('id')} cache_size={len(cache)} "
+        f"registered={[getattr(cmd, 'name', '?') for cmd in commands]}",
+        flush=True
+    )
     try:
-        print(f"[DISPATCH] starting id={interaction_id}", flush=True)
-        await asyncio.wait_for(client.process_application_commands(interaction), timeout=20)
-        print(f"[DISPATCH] completed id={interaction_id}", flush=True)
+        command = None
+        command_id = str(data.get("id", ""))
+        if command_id:
+            command = cache.get(command_id) or cache.get(data.get("id"))
+        if command is None and command_name:
+            command = next((cmd for cmd in commands if getattr(cmd, "name", None) == command_name), None)
+        if command is None:
+            print(f"[DISPATCH] no local command matched name={command_name}; cache_keys={list(cache.keys())[:15]}", flush=True)
+            if not interaction.response.is_done():
+                await interaction.response.send_message(
+                    "Команда зарегистрирована на LOLKA, но локальный обработчик не найден. Ошибка записана.",
+                    ephemeral=True
+                )
+            return
+        interaction.command = command
+        print(f"[DISPATCH] invoking name={command_name} class={type(command).__name__}", flush=True)
+        ctx = await client.get_application_context(interaction)
+        await asyncio.wait_for(client.invoke_application_command(ctx), timeout=20)
+        print(f"[DISPATCH] completed id={interaction_id} name={command_name}", flush=True)
     except asyncio.TimeoutError:
-        print(f"[DISPATCH TIMEOUT] id={interaction_id} command processing exceeded 20s", flush=True)
+        print(f"[DISPATCH TIMEOUT] id={interaction_id} name={command_name}", flush=True)
         try:
             if not interaction.response.is_done():
                 await interaction.response.send_message("Команда зависла при обработке. Ошибка записана в журнал.", ephemeral=True)
@@ -239,10 +265,9 @@ async def on_interaction(interaction):
         print(f"[INTERACTION ERROR] id={interaction_id} {type(exc).__name__}: {exc}", flush=True)
         traceback.print_exc()
         try:
-            response = interaction.response
-            message = "Команда запущена, но при сборе статистики произошла ошибка. Повтори попытку позже."
-            if not response.is_done():
-                await response.send_message(message, ephemeral=True)
+            message = "LOLKASTATS поймал внутреннюю ошибку. Подробности записаны в журнал."
+            if not interaction.response.is_done():
+                await interaction.response.send_message(message, ephemeral=True)
             else:
                 await interaction.followup.send(message, ephemeral=True)
         except Exception as reply_exc:
