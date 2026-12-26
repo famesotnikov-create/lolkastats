@@ -119,7 +119,7 @@ def build_editorial(items, pypi_data, local_now):
         stamp = parse_date(item.get("date"))
         if body and stamp:
             age = local_now - stamp.astimezone(LOCAL_TZ)
-            if timedelta(0) <= age <= timedelta(hours=36):
+            if timedelta(0) <= age <= timedelta(hours=24):
                 fresh.append((stamp, body, item.get("post", "")))
     if fresh:
         stamp, body, post_id = max(fresh, key=lambda x: x[0])
@@ -135,7 +135,7 @@ def build_editorial(items, pypi_data, local_now):
             files = releases[version]
             uploaded = max((x.get("upload_time_iso_8601", "") for x in files), default="")
             release_dt = parse_date(uploaded)
-            if release_dt and local_now - release_dt.astimezone(LOCAL_TZ) <= timedelta(hours=36):
+            if release_dt and local_now - release_dt.astimezone(LOCAL_TZ) <= timedelta(hours=24):
                 return ("ОБНОВЛЕНИЕ LOLKA.PY",
                         f"В Python-библиотеке LOLKA вышла версия {version}. Разработчикам стоит проверить список изменений и совместимость перед обновлением.",
                         "https://pypi.org/project/pylolka/", "news")
