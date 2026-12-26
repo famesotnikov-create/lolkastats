@@ -24,7 +24,7 @@ PYPI = "https://pypi.org/pypi/pylolka/json"
 # when there is no sufficiently fresh official announcement; never invent news.
 ROADMAP_SPOTLIGHTS = [
     ("ПОЧТА И УПОМИНАНИЯ", "В дорожной карте LOLKA отмечена отдельная панель для непрочитанных сообщений и упоминаний."),
-    ("QR-ВХОД", "LO​​LKA добавила сценарий входа по QR-коду между веб-версией, Lolka X и Android."),
+    ("QR-ВХОД", "LOLKA добавила сценарий входа по QR-коду между веб-версией, Lolka X и Android."),
     ("AFK-СТАТУС", "В дорожной карте отмечены AFK-канал и автоматический статус «Неактивен»."),
     ("ТРАНСЛЯЦИИ", "Среди обновлений LOLKA — переключение окна или экрана во время стрима без остановки трансляции."),
     ("ГОЛОСОВЫЕ СЕРВЕРЫ", "В дорожной карте отмечены шардинг ботов и облегчение голосовой части библиотек LOLKA."),
@@ -49,6 +49,8 @@ class TelegramPreviewParser(HTMLParser):
         elif self._current is not None and tag == "div" and "tgme_widget_message_text" in classes:
             self._capture = True
             self._depth = 1
+        elif self._capture and tag == "div":
+            self._depth += 1
         elif self._current is not None and tag == "time" and attrs.get("datetime"):
             self._current["date"] = attrs["datetime"]
         elif self._capture and tag in ("br",):
@@ -108,12 +110,14 @@ def build_editorial(items, pypi_data, local_now):
     for item in items:
         body = clean_text(item.get("text", ""))
         stamp = parse_date(item.get("date"))
-        if body and stamp and local_now - stamp.astimezone(LOCAL_TZ) <= timedelta(hours=36):
-            fresh.append((stamp, body, item.get("post", "")))
+        if body and stamp:
+            age = local_now - stamp.astimezone(LOCAL_TZ)
+            if timedelta(0) <= age <= timedelta(hours=36):
+                fresh.append((stamp, body, item.get("post", "")))
     if fresh:
         stamp, body, post_id = max(fresh, key=lambda x: x[0])
         source = f"https://t.me/lolka_app/{post_id.rsplit('/', 1)[-1]}" if post_id else OFFICIAL_TG
-        body = body[:850].rstrip()
+        body = body[:620].rstrip()
         return ("НОВОСТИ LOLKA", body + "\n\nИсточник: официальный канал LOLKA", source, "news")
 
     if pypi_data:
@@ -205,6 +209,9 @@ async def publish_daily_news():
     result = await publish_photo(token, caption, photo)
     print(f"[NEWS] Published type={kind} message_id={result.get('message_id')} source={source}", flush=True)
     return {"message_id": result.get("message_id"), "type": kind, "source": source, "title": title}
+
+if __name__ == "__main__":
+    asyncio.run(publish_daily_news())
 
 async def daily_news_loop():
     print(f"[NEWS] Daily collector enabled: {POST_HOUR:02d}:00 {LOCAL_TZ.key}", flush=True)
