@@ -192,6 +192,96 @@ async def register_commands():
     print("[COMMANDS] Guild registration pass finished; global registration skipped to keep startup reliable.", flush=True)
 
 
+
+
+_telegram_task = None
+
+async def telegram_api(method, payload=None):
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured")
+    url = f"https://api.telegram.org/bot{token}/{method}"
+    timeout = aiohttp.ClientTimeout(total=35, connect=8)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(url, json=payload or {}) as response:
+            data = await response.json(content_type=None)
+            if response.status >= 300 or not data.get("ok"):
+                raise RuntimeError(f"Telegram API {method} failed: HTTP {response.status}: {str(data)[:300]}")
+            return data.get("result")
+
+async def telegram_send_message(chat_id, text):
+    return await telegram_api("sendMessage", {"chat_id": chat_id, "text": text, "disable_web_page_preview": False})
+
+async def telegram_publish(text):
+    channel = os.getenv("TELEGRAM_CHANNEL", "@LiveNovostnichok")
+    return await telegram_api("sendMessage", {"chat_id": channel, "text": text, "disable_web_page_preview": False})
+
+async def telegram_polling():
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not token:
+        print("[TELEGRAM] TELEGRAM_BOT_TOKEN missing; publisher disabled.", flush=True)
+        return
+    admin_id = os.getenv("TELEGRAM_ADMIN_ID", "").strip()
+    offset = None
+    print(f"[TELEGRAM] Publisher polling started for {os.getenv('TELEGRAM_CHANNEL', '@LiveNovostnichok')}; admin_configured={bool(admin_id)}", flush=True)
+    while True:
+        try:
+            params = {"timeout": 25, "allowed_updates": ["message"]}
+            if offset is not None:
+                params["offset"] = offset
+            updates = await telegram_api("getUpdates", params)
+            for update in updates or []:
+                offset = int(update["update_id"]) + 1
+                message = update.get("message") or {}
+                text = (message.get("text") or "").strip()
+                chat = message.get("chat") or {}
+                sender = message.get("from") or {}
+                chat_id = chat.get("id")
+                sender_id = str(sender.get("id", ""))
+                if not text.startswith("/"):
+                    continue
+                command, _, argument = text.partition(" ")
+                command = command.split("@", 1)[0].lower()
+                if command in ("/start", "/id"):
+                    await telegram_send_message(chat_id, f"LOLKASTATS News подключён. Твой Telegram ID: {sender_id}.\\nКанал публикаций: {os.getenv('TELEGRAM_CHANNEL', '@LiveNovostnichok')}.")
+                    continue
+                if command == "/help":
+                    await telegram_send_message(chat_id, "Команды редакции:\\n/id — показать свой Telegram ID\\n/publish текст — опубликовать пост в канале (только владелец).")
+                    continue
+                if command == "/publish":
+                    if not admin_id or sender_id != admin_id:
+                        await telegram_send_message(chat_id, "Публикация закрыта: аккаунт не авторизован как редактор.")
+                        continue
+                    if not argument:
+                        await telegram_send_message(chat_id, "Добавь текст после /publish.")
+                        continue
+                    result = await telegram_publish(argument)
+                    await telegram_send_message(chat_id, f"Опубликовано в {os.getenv('TELEGRAM_CHANNEL', '@LiveNovostnichok')}. ID сообщения: {result.get('message_id', '—')}")
+                    print(f"[TELEGRAM] Published channel post message_id={result.get('message_id')}", flush=True)
+                    continue
+                if command == "/test":
+                    if not admin_id or sender_id != admin_id:
+                        await telegram_send_message(chat_id, "Тестовая публикация доступна только владельцу.")
+                        continue
+                    result = await telegram_publish("LOLKASTATS News — тест подключения. Это проверочное сообщение, его можно удалить.")
+                    await telegram_send_message(chat_id, f"Тест опубликован. ID сообщения: {result.get('message_id', '—')}")
+                    continue
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[TELEGRAM ERROR] {type(exc).__name__}: {exc}", flush=True)
+            await asyncio.sleep(5)
+
+async def start_telegram_publisher():
+    global _telegram_task
+    if _telegram_task is not None and not _telegram_task.done():
+        return
+    if not os.getenv("TELEGRAM_BOT_TOKEN"):
+        print("[TELEGRAM] Publisher not started; TELEGRAM_BOT_TOKEN is not set.", flush=True)
+        return
+    _telegram_task = asyncio.create_task(telegram_polling(), name="telegram-publisher")
+
+
 @client.event
 async def on_ready():
     print(f"[READY] Logged in as {client.user} (id={getattr(client.user, 'id', 'unknown')}); "
@@ -199,6 +289,7 @@ async def on_ready():
     # Start the HTTP API from on_ready as well: some LOLKA client builds do not
     # invoke discord.py's setup_hook override consistently.
     await start_api()
+    await start_telegram_publisher()
     try:
         await asyncio.wait_for(register_commands(), timeout=12)
     except Exception as exc:
