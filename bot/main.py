@@ -15,6 +15,7 @@ from pathlib import Path
 
 import lolka as discord
 from aiohttp import web
+from news import daily_news_loop, publish_daily_news
 
 # Tracks every server where this bot is installed. It cannot see servers
 # where it has not been added, or platform-wide private/internal metrics.
@@ -195,6 +196,7 @@ async def register_commands():
 
 
 _telegram_task = None
+_news_task = None
 
 async def telegram_api(method, payload=None):
     token = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -259,6 +261,14 @@ async def telegram_polling():
                     await telegram_send_message(chat_id, f"Опубликовано в {os.getenv('TELEGRAM_CHANNEL', '@LiveNovostnichok')}. ID сообщения: {result.get('message_id', '—')}")
                     print(f"[TELEGRAM] Published channel post message_id={result.get('message_id')}", flush=True)
                     continue
+                if command == "/news":
+                    if not admin_id or sender_id != admin_id:
+                        await telegram_send_message(chat_id, "Сбор и публикация доступны только владельцу.")
+                        continue
+                    await telegram_send_message(chat_id, "Собираю свежие данные из официальных источников LOLKA…")
+                    result = await publish_daily_news()
+                    await telegram_send_message(chat_id, f"Готово: опубликован выпуск «{result['title']}». ID: {result['message_id']}")
+                    continue
                 if command == "/test":
                     if not admin_id or sender_id != admin_id:
                         await telegram_send_message(chat_id, "Тестовая публикация доступна только владельцу.")
@@ -273,13 +283,15 @@ async def telegram_polling():
             await asyncio.sleep(5)
 
 async def start_telegram_publisher():
-    global _telegram_task
+    global _telegram_task, _news_task
     if _telegram_task is not None and not _telegram_task.done():
         return
     if not os.getenv("TELEGRAM_BOT_TOKEN"):
         print("[TELEGRAM] Publisher not started; TELEGRAM_BOT_TOKEN is not set.", flush=True)
         return
     _telegram_task = asyncio.create_task(telegram_polling(), name="telegram-publisher")
+    if _news_task is None or _news_task.done():
+        _news_task = asyncio.create_task(daily_news_loop(), name="daily-lolka-news")
 
 
 @client.event
