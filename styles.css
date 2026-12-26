@@ -6,3 +6,6 @@
 .connect-panel a{flex-shrink:0;padding:11px 16px;border-radius:9px;background:#e83e4c;color:white;text-decoration:none;font-size:12px;font-weight:800;letter-spacing:.02em}
 .connect-panel a:hover{background:#ff5260}
 @media(max-width:640px){.connect-panel{align-items:flex-start;flex-direction:column}.connect-panel a{width:100%;text-align:center;box-sizing:border-box}}
+
+.hub-link{display:block;margin:4px 0 12px;padding:12px 13px;border:1px solid #612632;border-radius:8px;background:linear-gradient(100deg,#281219,#171116);color:#ff737e!important;text-decoration:none;font-size:10px;font-weight:900;letter-spacing:1px}
+.hub-link:hover{background:#35151e;color:#fff!important}
