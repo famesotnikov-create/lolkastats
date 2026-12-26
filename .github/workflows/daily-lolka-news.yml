@@ -1,0 +1,42 @@
+name: Daily LOLKA news
+
+on:
+  schedule:
+    # 12:00 Europe/Rome: 11:00 UTC in winter, 10:00 UTC in summer.
+    - cron: "0 10,11 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Publish now instead of waiting for 12:00 Europe/Rome"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-lolka-news
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install publisher dependencies
+        run: python -m pip install --disable-pip-version-check aiohttp Pillow
+      - name: Collect and publish verified LOLKA news
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL: "@LiveNovostnich"
+          NEWS_TIMEZONE: "Europe/Rome"
+          NEWS_POST_HOUR: "12"
+          FORCE_NEWS: ${{ inputs.force && '1' || '0' }}
+        run: python bot/news.py
