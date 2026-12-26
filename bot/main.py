@@ -126,7 +126,7 @@ def ensure_member(guild, user, joined_at=None):
     )
 
 
-class StatsClient(discord.Client):
+class StatsClient(discord.Bot):
     async def setup_hook(self):
         await start_api()
 
@@ -389,6 +389,109 @@ async def oauth_callback(request):
     if not guild_id:
         return web.Response(text='Авторизация прошла, но сервер не вернулся в ответе LOLKA.', status=400)
     raise web.HTTPFound('https://famesotnikov-create.github.io/lolkastats/?connect=success&guild_id=' + str(guild_id))
+
+
+# LOLKASTATS slash commands (registered globally by pylolka on startup).
+@client.slash_command(name="stats", description="Общая статистика этого сервера")
+async def slash_stats(ctx):
+    if not ctx.guild:
+        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+    data = guild_snapshot(ctx.guild)
+    await ctx.respond(
+        f"**LOLKASTATS · {data['name']}**\\n"
+        f"Участники: **{data['members']}**\\n"
+        f"Сейчас онлайн (примерно): **{data['online_approx']}**\\n"
+        f"Сообщения за 7 дней: **{data['messages_7d']}**\\n"
+        f"Новые участники: **{data['joins_7d']}** · Вышли: **{data['leaves_7d']}**\\n"
+        f"Входы в голосовые: **{data['voice_joins_7d']}**"
+    )
+
+
+@client.slash_command(name="activity", description="Активность сервера за последние 7 дней")
+async def slash_activity(ctx):
+    if not ctx.guild:
+        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+    data = guild_snapshot(ctx.guild)
+    days = data["daily_messages"]
+    summary = "\\n".join(f"• {item['day']}: {item['count']} сообщ." for item in days) or "Пока нет данных."
+    await ctx.respond(
+        f"**Активность · {data['name']}**\\n"
+        f"Сообщений за 7 дней: **{data['messages_7d']}**\\n{summary}"
+    )
+
+
+@client.slash_command(name="rank", description="Топ участников по сообщениям за 7 дней")
+async def slash_rank(ctx):
+    if not ctx.guild:
+        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+    data = guild_snapshot(ctx.guild)
+    if not data["top_members"]:
+        return await ctx.respond("Пока нет рейтинга. Участники должны добровольно включить участие командой /consent.")
+    lines = [f"**{i}. {item['name']}** — {item['messages']} сообщ."
+             for i, item in enumerate(data["top_members"], 1)]
+    await ctx.respond(f"**LOLKASTATS · рейтинг за 7 дней**\\n" + "\\n".join(lines))
+
+
+@client.slash_command(name="profile", description="Статистика участника за 7 дней")
+async def slash_profile(ctx, member: discord.Member = None):
+    if not ctx.guild:
+        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+    target = member or ctx.author
+    row = db.execute(
+        """SELECT username,COALESCE(SUM(count),0) AS messages
+           FROM guild_daily_messages WHERE guild_id=? AND user_id=? AND day>=?
+           GROUP BY username""",
+        (str(ctx.guild.id), str(target.id),
+         (datetime.now(timezone.utc).date() - timedelta(days=6)).isoformat())
+    ).fetchone()
+    consent = db.execute(
+        "SELECT 1 FROM member_consents WHERE guild_id=? AND user_id=?",
+        (str(ctx.guild.id), str(target.id))
+    ).fetchone()
+    if not consent:
+        return await ctx.respond("Участник не включил добровольное участие в персональной статистике.", ephemeral=True)
+    await ctx.respond(f"**Профиль {getattr(target, 'display_name', target.name)}**\\nСообщений за 7 дней: **{int(row['messages']) if row else 0}**")
+
+
+@client.slash_command(name="consent", description="Добровольно включить персональную статистику")
+async def slash_consent(ctx):
+    if not ctx.guild:
+        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+    db.execute(
+        """INSERT INTO member_consents(guild_id,user_id,username,consented_at)
+           VALUES(?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET
+           username=excluded.username, consented_at=excluded.consented_at""",
+        (str(ctx.guild.id), str(ctx.author.id),
+         getattr(ctx.author, "display_name", ctx.author.name), now_iso())
+    )
+    ensure_member(ctx.guild, ctx.author)
+    db.commit()
+    await ctx.respond("Участие включено. Твой ник и число сообщений будут видны в рейтинге этого сервера. Отказаться и удалить данные можно командой /withdraw. Политика: https://famesotnikov-create.github.io/lolkastats/privacy.html", ephemeral=True)
+
+
+@client.slash_command(name="withdraw", description="Отключить участие и удалить личную статистику")
+async def slash_withdraw(ctx):
+    if not ctx.guild:
+        return await ctx.respond("Эта команда работает внутри сервера.", ephemeral=True)
+    db.execute("DELETE FROM member_consents WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
+    db.execute("DELETE FROM guild_daily_messages WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
+    db.execute("DELETE FROM guild_members WHERE guild_id=? AND user_id=?", (str(ctx.guild.id), str(ctx.author.id)))
+    db.commit()
+    await ctx.respond("Участие отключено, персональная статистика удалена.", ephemeral=True)
+
+
+@client.slash_command(name="help", description="Список команд LOLKASTATS")
+async def slash_help(ctx):
+    await ctx.respond(
+        "**LOLKASTATS — команды**\\n"
+        "/stats — общая статистика сервера\\n"
+        "/activity — активность за 7 дней\\n"
+        "/rank — рейтинг участников\\n"
+        "/profile — твоя статистика или статистика выбранного участника\\n"
+        "/consent — включить персональную статистику\\n"
+        "/withdraw — отключить участие и удалить личные данные\\n"
+        "/help — этот список"
+    , ephemeral=True)
 
 
 async def health(request):
