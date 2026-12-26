@@ -1,4 +1,5 @@
 import os
+import asyncio
 import sqlite3
 import secrets
 import textwrap
@@ -229,7 +230,18 @@ async def on_interaction(interaction):
     print(f"[INTERACTION] received id={interaction_id} "
           f"name={data.get('name', 'unknown')} guild={getattr(interaction, 'guild_id', None)}", flush=True)
     try:
-        await client.process_application_commands(interaction)
+        print(f"[DISPATCH] starting id={interaction_id}", flush=True)
+        await asyncio.wait_for(client.process_application_commands(interaction), timeout=20)
+        print(f"[DISPATCH] completed id={interaction_id}", flush=True)
+    except asyncio.TimeoutError:
+        print(f"[DISPATCH TIMEOUT] id={interaction_id} command processing exceeded 20s", flush=True)
+        try:
+            if not interaction.response.is_done():
+                await interaction.response.send_message("Команда зависла при обработке. Ошибка записана в журнал.", ephemeral=True)
+            else:
+                await interaction.followup.send("Команда зависла при обработке. Ошибка записана в журнал.", ephemeral=True)
+        except Exception as reply_exc:
+            print(f"[DISPATCH TIMEOUT REPLY ERROR] {type(reply_exc).__name__}: {reply_exc}", flush=True)
     except Exception as exc:
         import traceback
         print(f"[INTERACTION ERROR] id={interaction_id} {type(exc).__name__}: {exc}", flush=True)
@@ -666,9 +678,11 @@ async def send_card(ctx, card, *, ephemeral=False):
 
 @client.slash_command(name="stats", description="Общая статистика этого сервера")
 async def slash_stats(ctx):
+    print(f"[COMMAND] stats callback started guild={getattr(ctx.guild, 'id', None)}", flush=True)
     if not ctx.guild:
         return await send_card(ctx, banner("Статистика", "Команда работает внутри сервера."), ephemeral=True)
     data = guild_snapshot(ctx.guild)
+    print(f"[COMMAND] stats snapshot ready messages={data['messages_7d']}", flush=True)
     card = banner(f"Обзор сервера · {data['name']}", "Сводка активности за последние 7 дней.")
     metric(card, "Участники", f"{data['members']:,}".replace(",", " "))
     metric(card, "Онлайн сейчас*", f"{data['online_approx']:,}".replace(",", " "))
