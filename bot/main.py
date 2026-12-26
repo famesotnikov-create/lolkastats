@@ -521,7 +521,7 @@ async def slash_activity(ctx):
     counts = {item["day"]: item["count"] for item in data["daily_messages"]}
     days = [(datetime.now(timezone.utc).date() - timedelta(days=i)).isoformat() for i in range(6, -1, -1)]
     maximum = max([counts.get(day, 0) for day in days] or [0])
-    lines = [f"\`{day[5:]}\`  {progress_bar(counts.get(day, 0), maximum)}  **{counts.get(day, 0)}**" for day in days]
+    lines = [f"`{day[5:]}`  {progress_bar(counts.get(day, 0), maximum)}  **{counts.get(day, 0)}**" for day in days]
     card = banner(f"Активность · {data['name']}", "Динамика сообщений за последние 7 дней.")
     metric(card, "Всего сообщений", f"{data['messages_7d']:,}".replace(",", " "))
     metric(card, "Среднее за день", f"{data['messages_7d'] / 7:.1f}")
@@ -542,8 +542,8 @@ async def slash_rank(ctx):
         medals = ["🥇", "🥈", "🥉"]
         lines = []
         for i, item in enumerate(data["top_members"], 1):
-            medal = medals[i - 1] if i <= 3 else f"\`{i:02}\`"
-            lines.append(f"{medal} **{item['name']}**\n　\`{item['messages']:,}\` сообщений".replace(",", " "))
+            medal = medals[i - 1] if i <= 3 else f"`{i:02}`"
+            lines.append(f"{medal} **{item['name']}**\n　`{item['messages']:,}` сообщений".replace(",", " "))
         card.add_field(name="Лидерборд", value="\n".join(lines), inline=False)
         card.add_field(name="Конфиденциальность", value="В рейтинге только участники, которые сами включили участие через /consent.", inline=False)
     await ctx.respond(embed=card)
