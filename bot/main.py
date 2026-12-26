@@ -37,7 +37,11 @@ intents.message_content = True
 intents.members = True
 intents.presences = True
 intents.voice_states = True
-client = discord.Client(intents=intents)
+class StatsClient(discord.Client):
+    async def setup_hook(self):
+        asyncio.create_task(start_api())
+
+client = StatsClient(intents=intents)
 
 def today():
     return datetime.now(timezone.utc).date().isoformat()
@@ -162,15 +166,10 @@ async def start_api():
     await site.start()
     print(f"LOLKASTATS API listening on port {PORT}")
 
-class StatsClient(discord.Client):
-    async def setup_hook(self):
-        asyncio.create_task(start_api())
-
 if __name__ == "__main__":
     token = os.getenv("LOLKA_BOT_TOKEN")
     if not token:
         raise RuntimeError("Set LOLKA_BOT_TOKEN in your hosting provider's secret environment variables.")
     if not GUILD_ID:
         raise RuntimeError("Set GUILD_ID to the numeric ID of your LOLKA server.")
-    client = StatsClient(intents=intents)
     client.run(token)
