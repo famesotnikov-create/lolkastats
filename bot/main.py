@@ -661,7 +661,7 @@ def render_card_image(card):
     desc_lines = wrap_pixels(description, desc_font, width - 2 * margin) if description else []
     header_h = 36 + len(title_lines) * 54 + (len(desc_lines) * 31 + 18 if desc_lines else 18)
     content_top = max(170, header_h + 28)
-    footer_h = 78
+    footer_h = 24
     content_h = sum(row_h + 18 for _, row_h in rows)
     height = content_top + content_h + footer_h
     height = max(430, height)
@@ -709,13 +709,6 @@ def render_card_image(card):
                 draw.text((x + 25, value_y), line, font=value_font, fill=(238, 238, 242))
                 value_y += 33
         top += row_h + 18
-
-    draw.line((margin, height - 58, width - margin, height - 58),
-              fill=(100, 25, 38), width=2)
-    draw.text((margin + 2, height - 43), "LOLKASTATS NETWORK  /  BLACK x RED",
-              font=small_font, fill=(170, 170, 180))
-    draw.text((width - margin - pixel_width("LIVE ANALYTICS", small_font), height - 43),
-              "LIVE ANALYTICS", font=small_font, fill=(220, 48, 65))
 
     output = BytesIO()
     img.save(output, format="PNG", optimize=True)
