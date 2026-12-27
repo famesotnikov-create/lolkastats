@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from PIL import Image, ImageDraw, ImageFont
 
-CHANNEL = os.getenv("TELEGRAM_CHANNEL", "@LiveNovostnichok")
+CHANNEL = os.getenv("TELEGRAM_CHANNEL", "@offstagehq")
 LOCAL_TZ = ZoneInfo(os.getenv("NEWS_TIMEZONE", "Europe/Rome"))
 POST_HOUR = int(os.getenv("NEWS_POST_HOUR", "12"))
 OFFICIAL_TG = "https://t.me/s/lolka_app"
