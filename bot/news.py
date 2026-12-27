@@ -300,7 +300,7 @@ async def publish_daily_news():
     text_result = await telegram_request(
         token, "sendMessage",
         {"chat_id": CHANNEL, "text": format_post(story), "parse_mode": "HTML",
-         "disable_web_page_preview": True, "reply_to_message_id": photo_result.get("message_id")}
+         "disable_web_page_preview": True}
     )
     print(f"[NEWS] Published title={story['title']!r} source={story['link']}", flush=True)
     return {"published": True, "photo_message_id": photo_result.get("message_id"),
@@ -323,9 +323,8 @@ async def daily_news_loop():
         now = datetime.now(LOCAL_TZ)
         if now.hour == POST_HOUR and now.minute < 5 and last_post_date != now.date():
             try:
-                result = await publish_daily_news()
-                if result.get("published"):
-                    last_post_date = now.date()
+                await publish_daily_news()
+                last_post_date = now.date()
             except Exception as exc:
                 print(f"[NEWS ERROR] {type(exc).__name__}: {exc}", flush=True)
                 last_post_date = now.date()
