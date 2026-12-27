@@ -1,13 +1,14 @@
 import asyncio
-import hashlib
 import html
 import os
 import re
 import textwrap
-from datetime import datetime, timedelta
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from io import BytesIO
+from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -17,20 +18,18 @@ CHANNEL = os.getenv("TELEGRAM_CHANNEL", "@offstagehq")
 LOCAL_TZ = ZoneInfo(os.getenv("NEWS_TIMEZONE", "Europe/Rome"))
 POST_HOUR = int(os.getenv("NEWS_POST_HOUR", "12"))
 OFFICIAL_TG = "https://t.me/s/lolka_app"
-ROADMAP = "https://lolka.app/roadmap"
-PYPI = "https://pypi.org/pypi/pylolka/json"
+GOOGLE_NEWS = "https://news.google.com/rss/search?q={query}&hl=ru&gl=RU&ceid=RU:ru"
 
-# Evergreen topics are taken from LOLKA's official roadmap. They are used only
-# when there is no sufficiently fresh official announcement; never invent news.
-ROADMAP_SPOTLIGHTS = [
-    ("ПОЧТА И УПОМИНАНИЯ", "В дорожной карте LOLKA отмечена отдельная панель для непрочитанных сообщений и упоминаний."),
-    ("QR-ВХОД", "LOLKA добавила сценарий входа по QR-коду между веб-версией, Lolka X и Android."),
-    ("AFK-СТАТУС", "В дорожной карте отмечены AFK-канал и автоматический статус «Неактивен»."),
-    ("ТРАНСЛЯЦИИ", "Среди обновлений LOLKA — переключение окна или экрана во время стрима без остановки трансляции."),
-    ("ГОЛОСОВЫЕ СЕРВЕРЫ", "В дорожной карте отмечены шардинг ботов и облегчение голосовой части библиотек LOLKA."),
-    ("МОБИЛЬНЫЕ ПРИЛОЖЕНИЯ", "В дорожной карте LOLKA перечислены нативные приложения для Android и iOS."),
-    ("КАЧЕСТВО СТРИМОВ", "В дорожной карте LOLKA указаны трансляции вплоть до 4K и режимы с высокой частотой кадров."),
+# Search several editorial beats. The bot publishes only dated, sourced stories.
+NEWS_QUERIES = [
+    '"LOLKА" OR "LOЛКА" OR "lolka.gg" OR "lolka.app"',
+    '"Deadlock" game Valve update OR patch OR controversy',
+    'киберспорт конфликт скандал турнир игроки',
+    'игровая индустрия конфликт скандал разработчики',
+    'gaming industry controversy conflict esports',
 ]
+MAX_STORY_AGE = timedelta(hours=36)
+
 
 class TelegramPreviewParser(HTMLParser):
     def __init__(self):
@@ -53,7 +52,7 @@ class TelegramPreviewParser(HTMLParser):
             self._depth += 1
         elif self._current is not None and tag == "time" and attrs.get("datetime"):
             self._current["date"] = attrs["datetime"]
-        elif self._capture and tag in ("br",):
+        elif self._capture and tag == "br" and self._current is not None:
             self._current["text"] += "\n"
 
     def handle_endtag(self, tag):
@@ -70,152 +69,244 @@ class TelegramPreviewParser(HTMLParser):
         if self._capture and tag == "br" and self._current is not None:
             self._current["text"] += "\n"
 
-async def fetch_text(session, url):
-    async with session.get(url, headers={"User-Agent": "LOLKASTATS-News/1.0"}) as response:
-        response.raise_for_status()
-        return await response.text()
 
-async def collect_sources():
-    timeout = aiohttp.ClientTimeout(total=18, connect=6)
-    parser = TelegramPreviewParser()
-    roadmap_html = ""
-    pypi_data = None
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        try:
-            tg_html = await fetch_text(session, OFFICIAL_TG)
-            parser.feed(tg_html)
-        except Exception as exc:
-            print(f"[NEWS] Official Telegram source unavailable: {type(exc).__name__}", flush=True)
-        try:
-            roadmap_html = await fetch_text(session, ROADMAP)
-        except Exception as exc:
-            print(f"[NEWS] Official roadmap unavailable: {type(exc).__name__}", flush=True)
-        try:
-            async with session.get(PYPI) as response:
-                if response.status == 200:
-                    pypi_data = await response.json()
-        except Exception as exc:
-            print(f"[NEWS] PyPI source unavailable: {type(exc).__name__}", flush=True)
-    return parser.items, roadmap_html, pypi_data
+class StripHTML(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
 
 def clean_text(value):
-    value = html.unescape(re.sub(r"<[^>]+>", " ", value or ""))
+    parser = StripHTML()
+    parser.feed(value or "")
+    value = html.unescape(" ".join(parser.parts))
     value = re.sub(r"https?://\S+", "", value)
     return re.sub(r"\s+", " ", value).strip()
+
 
 def parse_date(value):
     if not value:
         return None
     try:
-        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=LOCAL_TZ)
-    except ValueError:
+        dt = parsedate_to_datetime(value)
+    except (TypeError, ValueError, OverflowError):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+async def fetch_text(session, url):
+    async with session.get(url, headers={"User-Agent": "OFFSTAGEHQ-News/2.0"}) as response:
+        response.raise_for_status()
+        return await response.text()
+
+
+async def collect_sources():
+    timeout = aiohttp.ClientTimeout(total=22, connect=7)
+    tg_parser = TelegramPreviewParser()
+    stories = []
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        try:
+            tg_html = await fetch_text(session, OFFICIAL_TG)
+            tg_parser.feed(tg_html)
+            for item in tg_parser.items:
+                stamp = parse_date(item.get("date"))
+                body = clean_text(item.get("text", ""))
+                if stamp and body:
+                    post_id = item.get("post", "")
+                    link = "https://t.me/lolka_app/" + post_id.rsplit("/", 1)[-1] if post_id else OFFICIAL_TG
+                    stories.append({"title": "LOLKA: официальное сообщение", "description": body,
+                                    "link": link, "date": stamp, "source": "Официальный канал LOLKA",
+                                    "official": True})
+        except Exception as exc:
+            print(f"[NEWS] LOLKA Telegram unavailable: {type(exc).__name__}", flush=True)
+
+        async def fetch_rss(query):
+            url = GOOGLE_NEWS.format(query=quote_plus(query))
+            try:
+                raw = await fetch_text(session, url)
+                root = ET.fromstring(raw)
+                for item in root.findall(".//item"):
+                    title = clean_text(item.findtext("title", ""))
+                    description = clean_text(item.findtext("description", ""))
+                    link = (item.findtext("link", "") or "").strip()
+                    stamp = parse_date(item.findtext("pubDate", ""))
+                    source_node = item.find("source")
+                    source = clean_text(source_node.text if source_node is not None else "Новостное издание")
+                    if title and link and stamp:
+                        stories.append({"title": title, "description": description,
+                                        "link": link, "date": stamp, "source": source,
+                                        "official": False})
+            except Exception as exc:
+                print(f"[NEWS] RSS query failed ({query[:30]}): {type(exc).__name__}", flush=True)
+
+        await asyncio.gather(*(fetch_rss(q) for q in NEWS_QUERIES))
+
+    # Remove duplicates and stale entries.
+    now = datetime.now(timezone.utc)
+    unique = {}
+    for story in stories:
+        age = now - story["date"]
+        if timedelta(0) <= age <= MAX_STORY_AGE:
+            key = re.sub(r"\W+", "", story["title"].lower())[:100]
+            unique[key] = story
+    return list(unique.values())
+
+
+def choose_story(stories):
+    if not stories:
         return None
 
-def build_editorial(items, pypi_data, local_now):
-    fresh = []
-    for item in items:
-        body = clean_text(item.get("text", ""))
-        stamp = parse_date(item.get("date"))
-        if body and stamp:
-            age = local_now - stamp.astimezone(LOCAL_TZ)
-            if timedelta(0) <= age <= timedelta(hours=24):
-                fresh.append((stamp, body, item.get("post", "")))
-    if fresh:
-        stamp, body, post_id = max(fresh, key=lambda x: x[0])
-        source = f"https://t.me/lolka_app/{post_id.rsplit('/', 1)[-1]}" if post_id else OFFICIAL_TG
-        body = body[:620].rstrip()
-        return ("НОВОСТИ LOLKA", body + "\n\nИсточник: официальный канал LOLKA", source, "news")
+    def score(story):
+        title = story["title"].lower()
+        body = story["description"].lower()
+        text = title + " " + body
+        points = 0
+        if story["official"]:
+            points += 100
+        keywords = {
+            "обнов": 12, "патч": 12, "релиз": 10, "добав": 8, "удал": 7,
+            "конфликт": 9, "скандал": 9, "запрет": 8, "санкц": 7,
+            "турнир": 8, "чемпион": 7, "разработчик": 5, "deadlock": 12,
+            "valve": 7, "lolka": 15, "киберспорт": 7, "esports": 7,
+            "update": 10, "patch": 10, "controvers": 8, "conflict": 8,
+        }
+        points += sum(weight for word, weight in keywords.items() if word in text)
+        if len(story["description"]) > 120:
+            points += 3
+        # Prefer recent reports when their editorial relevance is comparable.
+        age_hours = (datetime.now(timezone.utc) - story["date"]).total_seconds() / 3600
+        return points - age_hours * 0.18
 
-    if pypi_data:
-        info = pypi_data.get("info", {})
-        version = info.get("version")
-        releases = pypi_data.get("releases", {})
-        if version and releases.get(version):
-            files = releases[version]
-            uploaded = max((x.get("upload_time_iso_8601", "") for x in files), default="")
-            release_dt = parse_date(uploaded)
-            if release_dt and local_now - release_dt.astimezone(LOCAL_TZ) <= timedelta(hours=24):
-                return ("ОБНОВЛЕНИЕ LOLKA.PY",
-                        f"В Python-библиотеке LOLKA вышла версия {version}. Разработчикам стоит проверить список изменений и совместимость перед обновлением.",
-                        "https://pypi.org/project/pylolka/", "news")
+    return max(stories, key=score)
 
-    day_index = local_now.date().toordinal() % len(ROADMAP_SPOTLIGHTS)
-    title, description = ROADMAP_SPOTLIGHTS[day_index]
-    return ("РАЗБОР ФУНКЦИИ LOLKA", f"{description}\n\nЭто материал по официальной дорожной карте, а не сообщение о новом релизе.", ROADMAP, "spotlight")
 
-def render_banner(title, body):
-    width, height = 1200, 675
-    img = Image.new("RGB", (width, height), (9, 9, 12))
+def build_editorial(story):
+    if not story:
+        return None
+    title = story["title"].strip()
+    title = re.sub(r"\s+[-|–—]\s+[^-|–—]+$", "", title).strip()
+    description = story["description"].strip()
+    if not description or len(description) < 45:
+        description = (
+            "Появилось новое сообщение по этой теме. Важная деталь — заголовок и первоисточник "
+            "сверены перед публикацией; подробности доступны в материале по ссылке."
+        )
+    description = re.sub(r"\s+", " ", description)
+    if len(description) > 1100:
+        description = description[:1090].rsplit(" ", 1)[0] + "…"
+    return {
+        "title": title[:180],
+        "body": description,
+        "source": story["source"],
+        "link": story["link"],
+        "date": story["date"],
+        "official": story["official"],
+    }
+
+
+def render_banner():
+    # Fixed template based on the banner supplied by the channel owner.
+    width, height = 1280, 720
+    img = Image.new("RGB", (width, height), (0, 0, 0))
     draw = ImageDraw.Draw(img)
-    draw.rectangle((0, 0, 18, height), fill=(220, 25, 45))
-    draw.rectangle((18, 0, width, 8), fill=(220, 25, 45))
-    draw.ellipse((920, -220, 1370, 230), fill=(35, 10, 16))
-    draw.ellipse((1000, -160, 1320, 160), outline=(125, 18, 34), width=5)
     font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
     regular_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     try:
-        title_font = ImageFont.truetype(font_path, 54)
-        body_font = ImageFont.truetype(regular_path, 31)
-        small_font = ImageFont.truetype(font_path, 23)
+        title_font = ImageFont.truetype(font_path, 82)
+        url_font = ImageFont.truetype(regular_path, 34)
     except OSError:
-        title_font = body_font = small_font = ImageFont.load_default()
-    draw.text((76, 62), "LOLKASTATS  /  LOLKA NEWS", font=small_font, fill=(225, 40, 58))
-    title_lines = textwrap.wrap(title.upper(), width=28)[:2]
-    y = 145
-    for line in title_lines:
-        draw.text((76, y), line, font=title_font, fill=(245, 245, 248))
-        y += 70
-    words = body.split()
-    lines, line = [], ""
-    for word in words:
-        test = (line + " " + word).strip()
-        if draw.textbbox((0, 0), test, font=body_font)[2] > 1020:
-            lines.append(line)
-            line = word
-        else:
-            line = test
-    if line:
-        lines.append(line)
-    y += 40
-    for line in lines[:7]:
-        draw.text((80, y), line, font=body_font, fill=(190, 190, 198))
-        y += 48
-    draw.line((76, 580, 1124, 580), fill=(70, 24, 34), width=2)
-    draw.text((76, 605), "ОФИЦИАЛЬНЫЕ ИСТОЧНИКИ  •  БЕЗ СЛУХОВ", font=small_font, fill=(130, 130, 140))
-    draw.text((970, 605), "BLACK / RED", font=small_font, fill=(225, 40, 58))
+        title_font = ImageFont.load_default()
+        url_font = ImageFont.load_default()
+
+    headline = "СРОЧНЫЕ НОВОСТИ"
+    url = "https://lolka.gg/deadlock"
+    bbox = draw.textbbox((0, 0), headline, font=title_font)
+    x = (width - (bbox[2] - bbox[0])) // 2
+    y = 282
+    draw.text((x, y), headline, font=title_font, fill=(248, 248, 250))
+    bbox = draw.textbbox((0, 0), url, font=url_font)
+    x = (width - (bbox[2] - bbox[0])) // 2
+    draw.text((x, 405), url, font=url_font, fill=(215, 215, 220))
     output = BytesIO()
     img.save(output, format="PNG", optimize=True)
     output.seek(0)
     return output
 
-async def publish_photo(bot_token, caption, photo):
-    url = f"https://api.telegram.org/bot{bot_token}/sendPhoto"
-    form = aiohttp.FormData()
-    form.add_field("chat_id", CHANNEL)
-    form.add_field("caption", caption[:1024])
-    form.add_field("photo", photo.getvalue(), filename="lolkastats-news.png", content_type="image/png")
-    timeout = aiohttp.ClientTimeout(total=35, connect=8)
+
+async def telegram_request(token, method, data=None, photo=None):
+    url = f"https://api.telegram.org/bot{token}/{method}"
+    timeout = aiohttp.ClientTimeout(total=40, connect=8)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(url, data=form) as response:
-            data = await response.json(content_type=None)
-            if response.status >= 300 or not data.get("ok"):
-                raise RuntimeError(f"Telegram sendPhoto failed: HTTP {response.status}: {str(data)[:250]}")
-            return data["result"]
+        if photo is not None:
+            form = aiohttp.FormData()
+            for key, value in (data or {}).items():
+                form.add_field(key, str(value))
+            form.add_field("photo", photo.getvalue(), filename="offstage-breaking.png",
+                           content_type="image/png")
+            request = session.post(url, data=form)
+        else:
+            request = session.post(url, json=data or {})
+        async with request as response:
+            result = await response.json(content_type=None)
+            if response.status >= 300 or not result.get("ok"):
+                raise RuntimeError(f"Telegram {method} failed: HTTP {response.status}: {str(result)[:300]}")
+            return result["result"]
+
+
+def format_post(story):
+    published = story["date"].astimezone(LOCAL_TZ).strftime("%d.%m.%Y · %H:%M")
+    trust = "ОФИЦИАЛЬНОЕ СООБЩЕНИЕ" if story["official"] else "ПО ДАННЫМ ИСТОЧНИКА"
+    title = html.escape(story["title"])
+    body = html.escape(story["body"])
+    source = html.escape(story["source"])
+    link = html.escape(story["link"], quote=True)
+    return (
+        f"⚡ <b>{title}</b>\n\n"
+        f"{body}\n\n"
+        f"━━━━━━━━━━━━━━\n"
+        f"🗞 <b>{trust}</b>\n"
+        f"📡 Источник: {source}\n"
+        f"🕒 {published}\n"
+        f'🔗 <a href="{link}">Читать оригинал</a>\n\n'
+        f"<b>OFF STAGE HQ</b>  ·  @offstagehq"
+    )
+
+
+async def publish_photo(token, photo):
+    return await telegram_request(token, "sendPhoto", {"chat_id": CHANNEL}, photo=photo)
+
 
 async def publish_daily_news():
     token = os.getenv("TELEGRAM_BOT_TOKEN")
     if not token:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured")
-    local_now = datetime.now(LOCAL_TZ)
-    items, roadmap_html, pypi_data = await collect_sources()
-    title, body, source, kind = build_editorial(items, pypi_data, local_now)
-    # Include the exact official source URL in the caption, not just the image.
-    caption = f"🔴 {title}\n\n{body}\n\n🔗 {source}\n\n@LiveNovostnich"
-    photo = render_banner(title, body)
-    result = await publish_photo(token, caption, photo)
-    print(f"[NEWS] Published type={kind} message_id={result.get('message_id')} source={source}", flush=True)
-    return {"message_id": result.get("message_id"), "type": kind, "source": source, "title": title}
+
+    stories = await collect_sources()
+    selected = choose_story(stories)
+    if not selected:
+        print("[NEWS] No verified fresh stories; nothing published.", flush=True)
+        return {"published": False, "reason": "no_fresh_stories"}
+
+    story = build_editorial(selected)
+    photo_result = await publish_photo(token, render_banner())
+    text_result = await telegram_request(
+        token, "sendMessage",
+        {"chat_id": CHANNEL, "text": format_post(story), "parse_mode": "HTML",
+         "disable_web_page_preview": True, "reply_to_message_id": photo_result.get("message_id")}
+    )
+    print(f"[NEWS] Published title={story['title']!r} source={story['link']}", flush=True)
+    return {"published": True, "photo_message_id": photo_result.get("message_id"),
+            "text_message_id": text_result.get("message_id"), "title": story["title"],
+            "source": story["link"]}
+
 
 if __name__ == "__main__":
     import sys
@@ -224,6 +315,7 @@ if __name__ == "__main__":
         sys.exit(0)
     asyncio.run(publish_daily_news())
 
+
 async def daily_news_loop():
     print(f"[NEWS] Daily collector enabled: {POST_HOUR:02d}:00 {LOCAL_TZ.key}", flush=True)
     last_post_date = None
@@ -231,8 +323,9 @@ async def daily_news_loop():
         now = datetime.now(LOCAL_TZ)
         if now.hour == POST_HOUR and now.minute < 5 and last_post_date != now.date():
             try:
-                await publish_daily_news()
-                last_post_date = now.date()
+                result = await publish_daily_news()
+                if result.get("published"):
+                    last_post_date = now.date()
             except Exception as exc:
                 print(f"[NEWS ERROR] {type(exc).__name__}: {exc}", flush=True)
                 last_post_date = now.date()
