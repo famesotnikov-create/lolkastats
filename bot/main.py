@@ -215,7 +215,7 @@ async def telegram_send_message(chat_id, text):
     return await telegram_api("sendMessage", {"chat_id": chat_id, "text": text, "disable_web_page_preview": False})
 
 async def telegram_publish(text):
-    channel = os.getenv("TELEGRAM_CHANNEL", "@LiveNovostnichok")
+    channel = os.getenv("TELEGRAM_CHANNEL", "@offstagehq")
     return await telegram_api("sendMessage", {"chat_id": channel, "text": text, "disable_web_page_preview": False})
 
 async def telegram_polling():
@@ -225,7 +225,7 @@ async def telegram_polling():
         return
     admin_id = os.getenv("TELEGRAM_ADMIN_ID", "").strip()
     offset = None
-    print(f"[TELEGRAM] Publisher polling started for {os.getenv('TELEGRAM_CHANNEL', '@LiveNovostnichok')}; admin_configured={bool(admin_id)}", flush=True)
+    print(f"[TELEGRAM] Publisher polling started for {os.getenv('TELEGRAM_CHANNEL', '@offstagehq')}; admin_configured={bool(admin_id)}", flush=True)
     while True:
         try:
             params = {"timeout": 25, "allowed_updates": ["message"]}
@@ -245,7 +245,7 @@ async def telegram_polling():
                 command, _, argument = text.partition(" ")
                 command = command.split("@", 1)[0].lower()
                 if command in ("/start", "/id"):
-                    await telegram_send_message(chat_id, f"LOLKASTATS News подключён. Твой Telegram ID: {sender_id}.\\nКанал публикаций: {os.getenv('TELEGRAM_CHANNEL', '@LiveNovostnichok')}.")
+                    await telegram_send_message(chat_id, f"LOLKASTATS News подключён. Твой Telegram ID: {sender_id}.\\nКанал публикаций: {os.getenv('TELEGRAM_CHANNEL', '@offstagehq')}.")
                     continue
                 if command == "/help":
                     await telegram_send_message(chat_id, "Команды редакции:\\n/id — показать свой Telegram ID\\n/publish текст — опубликовать пост в канале (только владелец).")
@@ -258,7 +258,7 @@ async def telegram_polling():
                         await telegram_send_message(chat_id, "Добавь текст после /publish.")
                         continue
                     result = await telegram_publish(argument)
-                    await telegram_send_message(chat_id, f"Опубликовано в {os.getenv('TELEGRAM_CHANNEL', '@LiveNovostnichok')}. ID сообщения: {result.get('message_id', '—')}")
+                    await telegram_send_message(chat_id, f"Опубликовано в {os.getenv('TELEGRAM_CHANNEL', '@offstagehq')}. ID сообщения: {result.get('message_id', '—')}")
                     print(f"[TELEGRAM] Published channel post message_id={result.get('message_id')}", flush=True)
                     continue
                 if command == "/news":
