@@ -17,7 +17,7 @@ INVITE_URL = os.getenv("OFFSTAGE_INVITE_URL", "").strip()
 PORT = int(os.getenv("PORT", "10000"))
 
 if not TOKEN:
-    raise RuntimeError("LOLKA_BOT_TOKEN environment variable is required")
+    log.warning("LOLKA_BOT_TOKEN is not set; starting health endpoint without Gateway connection")
 
 app = FastAPI(title="OFF STAGE BOT", docs_url=None, redoc_url=None)
 bot = lolka.Bot()
@@ -66,26 +66,31 @@ async def main():
             log_level="info",
         )
     )
-    bot_task = asyncio.create_task(bot.start(TOKEN))
+    bot_task = asyncio.create_task(bot.start(TOKEN)) if TOKEN else None
     web_task = asyncio.create_task(server.serve())
+    tasks = {web_task}
+    if bot_task:
+        tasks.add(bot_task)
 
     try:
         done, pending = await asyncio.wait(
-            {bot_task, web_task},
+            tasks,
             return_when=asyncio.FIRST_EXCEPTION,
         )
         for task in done:
+            if task.cancelled():
+                continue
             exception = task.exception()
             if exception:
                 raise exception
     finally:
         server.should_exit = True
-        if not bot.is_closed():
+        if bot_task and not bot.is_closed():
             await bot.close()
-        for task in (bot_task, web_task):
+        for task in tasks:
             if not task.done():
                 task.cancel()
-        await asyncio.gather(bot_task, web_task, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 if __name__ == "__main__":
