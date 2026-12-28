@@ -298,18 +298,6 @@ async def start_telegram_publisher():
     if _news_task is None or _news_task.done():
         _news_task = asyncio.create_task(daily_news_loop(), name="daily-news-publisher")
 
-async def start_telegram_publisher():
-    global _telegram_task, _news_task
-    if _telegram_task is not None and not _telegram_task.done():
-        return
-    if not os.getenv("TELEGRAM_BOT_TOKEN"):
-        print("[TELEGRAM] Publisher not started; TELEGRAM_BOT_TOKEN is not set.", flush=True)
-        return
-    _telegram_task = asyncio.create_task(telegram_polling(), name="telegram-publisher")
-    if _news_task is None or _news_task.done():
-        _news_task = asyncio.create_task(daily_news_loop(), name="daily-news-publisher")
-
-
 @client.event
 async def on_ready():
     print(f"[READY] Logged in as {client.user} (id={getattr(client.user, 'id', 'unknown')}); "
