@@ -1136,6 +1136,7 @@ async def start_api():
         return
     app = web.Application(middlewares=[cors_middleware])
     app.router.add_get("/health", health)
+    app.router.add_post("/telegram/webhook", telegram_webhook)
     app.router.add_get("/connect", connect_start)
     app.router.add_get("/oauth/callback", oauth_callback)
     app.router.add_get("/api/overview", overview)
