@@ -218,69 +218,85 @@ async def telegram_publish(text):
     channel = os.getenv("TELEGRAM_CHANNEL", "@offstagehq")
     return await telegram_api("sendMessage", {"chat_id": channel, "text": text, "disable_web_page_preview": False})
 
-async def telegram_polling():
-    token = os.getenv("TELEGRAM_BOT_TOKEN")
-    if not token:
-        print("[TELEGRAM] TELEGRAM_BOT_TOKEN missing; publisher disabled.", flush=True)
-        return
+async def process_telegram_update(update):
     admin_id = os.getenv("TELEGRAM_ADMIN_ID", "").strip()
-    offset = None
-    print(f"[TELEGRAM] Publisher polling started for {os.getenv('TELEGRAM_CHANNEL', '@offstagehq')}; admin_configured={bool(admin_id)}", flush=True)
-    while True:
-        try:
-            params = {"timeout": 25, "allowed_updates": ["message"]}
-            if offset is not None:
-                params["offset"] = offset
-            updates = await telegram_api("getUpdates", params)
-            for update in updates or []:
-                offset = int(update["update_id"]) + 1
-                message = update.get("message") or {}
-                text = (message.get("text") or "").strip()
-                chat = message.get("chat") or {}
-                sender = message.get("from") or {}
-                chat_id = chat.get("id")
-                sender_id = str(sender.get("id", ""))
-                if not text.startswith("/"):
-                    continue
-                command, _, argument = text.partition(" ")
-                command = command.split("@", 1)[0].lower()
-                if command in ("/start", "/id"):
-                    await telegram_send_message(chat_id, f"LOLKASTATS News подключён. Твой Telegram ID: {sender_id}.\\nКанал публикаций: {os.getenv('TELEGRAM_CHANNEL', '@offstagehq')}.")
-                    continue
-                if command == "/help":
-                    await telegram_send_message(chat_id, "Команды редакции:\\n/id — показать свой Telegram ID\\n/publish текст — опубликовать пост в канале (только владелец).")
-                    continue
-                if command == "/publish":
-                    if not admin_id or sender_id != admin_id:
-                        await telegram_send_message(chat_id, "Публикация закрыта: аккаунт не авторизован как редактор.")
-                        continue
-                    if not argument:
-                        await telegram_send_message(chat_id, "Добавь текст после /publish.")
-                        continue
-                    result = await telegram_publish(argument)
-                    await telegram_send_message(chat_id, f"Опубликовано в {os.getenv('TELEGRAM_CHANNEL', '@offstagehq')}. ID сообщения: {result.get('message_id', '—')}")
-                    print(f"[TELEGRAM] Published channel post message_id={result.get('message_id')}", flush=True)
-                    continue
-                if command == "/news":
-                    if not admin_id or sender_id != admin_id:
-                        await telegram_send_message(chat_id, "Сбор и публикация доступны только владельцу.")
-                        continue
-                    await telegram_send_message(chat_id, "Собираю свежие данные из официальных источников LOLKA…")
-                    result = await publish_daily_news()
-                    await telegram_send_message(chat_id, f"Готово: опубликован выпуск «{result['title']}». ID: {result['message_id']}")
-                    continue
-                if command == "/test":
-                    if not admin_id or sender_id != admin_id:
-                        await telegram_send_message(chat_id, "Тестовая публикация доступна только владельцу.")
-                        continue
-                    result = await telegram_publish("LOLKASTATS News — тест подключения. Это проверочное сообщение, его можно удалить.")
-                    await telegram_send_message(chat_id, f"Тест опубликован. ID сообщения: {result.get('message_id', '—')}")
-                    continue
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            print(f"[TELEGRAM ERROR] {type(exc).__name__}: {exc}", flush=True)
-            await asyncio.sleep(5)
+    message = update.get("message") or {}
+    text = (message.get("text") or "").strip()
+    chat = message.get("chat") or {}
+    sender = message.get("from") or {}
+    chat_id = chat.get("id")
+    sender_id = str(sender.get("id", ""))
+    if not text.startswith("/") or chat_id is None:
+        return
+    command, _, argument = text.partition(" ")
+    command = command.split("@", 1)[0].lower()
+    if command in ("/start", "/id"):
+        await telegram_send_message(chat_id, f"LOLKASTATS News подключён. Твой Telegram ID: {sender_id}.\\nКанал публикаций: {os.getenv('TELEGRAM_CHANNEL', '@offstagehq')}.")
+    elif command == "/help":
+        await telegram_send_message(chat_id, "Команды редакции:\\n/id — показать свой Telegram ID\\n/publish текст — опубликовать пост в канале (только владелец).")
+    elif command == "/publish":
+        if not admin_id or sender_id != admin_id:
+            await telegram_send_message(chat_id, "Публикация закрыта: аккаунт не авторизован как редактор.")
+            return
+        if not argument:
+            await telegram_send_message(chat_id, "Добавь текст после /publish.")
+            return
+        result = await telegram_publish(argument)
+        await telegram_send_message(chat_id, f"Опубликовано в {os.getenv('TELEGRAM_CHANNEL', '@offstagehq')}. ID сообщения: {result.get('message_id', '—')}")
+        print(f"[TELEGRAM] Published channel post message_id={result.get('message_id')}", flush=True)
+    elif command == "/news":
+        if not admin_id or sender_id != admin_id:
+            await telegram_send_message(chat_id, "Сбор и публикация доступны только владельцу.")
+            return
+        await telegram_send_message(chat_id, "Собираю свежие данные из официальных источников LOLKA…")
+        result = await publish_daily_news()
+        await telegram_send_message(chat_id, f"Готово: опубликован выпуск «{result['title']}». ID: {result['message_id']}")
+    elif command == "/test":
+        if not admin_id or sender_id != admin_id:
+            await telegram_send_message(chat_id, "Тестовая публикация доступна только владельцу.")
+            return
+        result = await telegram_publish("LOLKASTATS News — тест подключения. Это проверочное сообщение, его можно удалить.")
+        await telegram_send_message(chat_id, f"Тест опубликован. ID сообщения: {result.get('message_id', '—')}")
+
+
+async def telegram_webhook(request):
+    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not secret or not secrets.compare_digest(supplied, secret):
+        return web.Response(status=403, text="forbidden")
+    try:
+        update = await request.json()
+        await process_telegram_update(update)
+        return web.Response(text="ok")
+    except Exception as exc:
+        print(f"[TELEGRAM WEBHOOK ERROR] {type(exc).__name__}: {exc}", flush=True)
+        return web.Response(status=500, text="error")
+
+
+async def start_telegram_publisher():
+    global _news_task
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "")
+    if not token:
+        print("[TELEGRAM] Publisher not started; TELEGRAM_BOT_TOKEN is not set.", flush=True)
+        return
+    if not secret:
+        print("[TELEGRAM] Publisher not started; TELEGRAM_WEBHOOK_SECRET is not set.", flush=True)
+        return
+    webhook_url = os.getenv("TELEGRAM_WEBHOOK_URL", "https://lolkastats-bot.onrender.com/telegram/webhook")
+    try:
+        result = await telegram_api("setWebhook", {
+            "url": webhook_url,
+            "secret_token": secret,
+            "allowed_updates": ["message"],
+            "drop_pending_updates": False
+        })
+        print(f"[TELEGRAM] Webhook active for {os.getenv('TELEGRAM_CHANNEL', '@offstagehq')}: {bool(result)}", flush=True)
+    except Exception as exc:
+        print(f"[TELEGRAM WEBHOOK SETUP ERROR] {type(exc).__name__}: {exc}", flush=True)
+        return
+    if _news_task is None or _news_task.done():
+        _news_task = asyncio.create_task(daily_news_loop(), name="daily-news-publisher")
 
 async def start_telegram_publisher():
     global _telegram_task, _news_task
